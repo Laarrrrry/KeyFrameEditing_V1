@@ -1,0 +1,20 @@
+{
+  "campaign_id": "demo",
+  "allowed_platforms": ["youtube_shorts", "instagram_reels", "tiktok"],
+  "eligible_countries": ["US", "GB", "CA"],
+  "minimum_duration_seconds": 3,
+  "maximum_duration_seconds": 60,
+  "required_mentions": ["@Creator"],
+  "required_hashtags": ["#Creator"],
+  "protect_creator_reputation": true,
+  "allow_music": true,
+  "allow_sound_effects": true,
+  "require_approval": true,
+  "minimum_eligible_audience_percentage": 60,
+  "minimum_eligible_views": 1000,
+  "payout_per_1000_eligible_views": 2,
+  "payout_cap": 150,
+  "production_cost": 0.5,
+  "render_cost": 0.02,
+  "window_hours": 72
+}

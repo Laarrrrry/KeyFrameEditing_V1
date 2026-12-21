@@ -1,0 +1,14 @@
+[
+  {
+    "id": "bed_01", "kind": "music", "file": "music/bed.ogg",
+    "genre": "ambient", "mood": "calm", "beat_seconds": 2.5, "volume": 0.1,
+    "license": "", "commercial": false, "platforms": ["youtube_shorts"],
+    "campaigns": ["demo"], "cost": 0.1
+  },
+  {
+    "id": "hit_01", "kind": "sfx", "file": "sound_effects/hit.wav",
+    "category": "impact", "events": ["Applause", "rise_db"], "volume": 0.18,
+    "license": "", "commercial": false, "platforms": ["youtube_shorts"],
+    "campaigns": ["demo"], "cost": 0
+  }
+]
