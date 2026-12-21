@@ -100,6 +100,20 @@ class Styles(unittest.TestCase):
             output=self.root/"out", campaign=self.root/"campaign.json", platform="youtube_shorts",
             assets=self.root, style="gaming_clean"))
 
+    def test_story_with_all_layers(self):
+        args = main.argument_parser().parse_args(self.source())
+        studio = style_editor.Studio(args,self.root)
+        settings = dict(layout="split",footage="gameplay_01",music="bed_01",sfx="hit_01",
+                        arrangement="preview",repeat=1,preview_payoff=True,hook=1,
+                        segment_accent=40,active=True,box=True,music_mode="payoff")
+        plan = studio.handle("/story",dict(index=0,settings=settings))["plan"]
+        plan["segments"][0]["accent"] = 30
+        plan["cues"] = dict(footage_start=1,footage_end=3,sfx=1.1)
+        path = self.root/"story.mp4"
+        path.write_bytes(studio.handle("/movie",dict(index=0,plan=plan)))
+        self.assertAlmostEqual(float(media.probe(path)["format"]["duration"]),plan["duration"],delta=.08)
+        self.assertFalse(args.db.exists())
+
     def test_studio_and_export(self):
         args = main.argument_parser().parse_args(self.source())
         studio = style_editor.Studio(args, self.root)

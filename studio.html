@@ -46,6 +46,7 @@
     <div class="tools">
       <div id="format"></div>
       <div class="actions">
+        <button class="secondary" id="story">Story plan</button>
         <button id="guides" aria-pressed="false" title="Toggle composition guides">Guides</button>
         <button id="compare" aria-pressed="false">Compare</button>
       </div>
@@ -92,6 +93,11 @@
     <p role="alert" id="saveError"></p>
     <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" id="commit">Save style</button></div>
   </form>
+</dialog>
+<dialog id="timeline">
+  <div class="actions"><h2>Story plan</h2><button id="rebuild">New from style</button><button id="loadStory">Import</button><button id="suggest" hidden>Suggest</button><button id="check">Validate</button><button id="movie">Preview all</button><button id="download" class="primary">Save JSON</button><button id="exit">Close</button></div>
+  <p role="status" id="result"></p>
+  <div class="sequence"><div id="tracks"></div><video controls id="screen" hidden></video></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>

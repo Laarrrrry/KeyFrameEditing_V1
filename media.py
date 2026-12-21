@@ -15,6 +15,87 @@ def timestamp(seconds):
     return f"{minutes//60}:{minutes%60:02}:{cs//100:02}.{cs%100:02}"
 
 
+def story_lines(plan,s,line):
+    palette = dict(pair.split("=") for pair in s["palette"].split())
+    cards = [c for c in plan["editorial"] if not c.get("disabled")]
+    for editorial,items in ((False,plan["dialogue"]),(True,cards)):
+        for item in items:
+            if item.get("disabled"):
+                continue
+            a,b = item["start"],item["end"]
+            def option(key,card):
+                return item.get(key,s[card if editorial else key])
+            x = item.get("caption_x",48 if editorial else s["caption_x"])
+            y = option("caption_y","card_y")
+            color = option("text_color","card_color")
+            size = option("font_size","card_size")
+            font = option("font","card_font")
+            anim = option("animation","card_animation")
+            tags = rf"\pos({round(10.8*x)},{round(19.2*y)})\fn{font}\fs{size}"
+            text = item["text"].translate(str.maketrans("{}\\", "()／"))
+            if s["caps"] and not editorial:
+                text = text.upper()
+            words = item.get("words",[]) if s["active"] and not editorial else []
+            cuts = {a,b}
+            for _,start,end in words:
+                cuts.update((start,end))
+            suppress = cards if not editorial and s["collision"]=="hide speech" else []
+            for card in suppress:
+                cuts.update(t for t in (card["start"],card["end"]) if a<t<b)
+            times = sorted(cuts)
+            for start,end in zip(times,times[1:]):
+                if timestamp(start)==timestamp(end) or any(c["start"]<=start<c["end"] for c in suppress):
+                    continue
+                active = {i for i,l,r in words if l<=start<r}
+                extra = ""
+                if start==a:
+                    if anim=="fade":
+                        extra = rf"\fad({min(round((end-start)*500),s['intensity']*5)},0)"
+                    if anim=="pop":
+                        z = 100+s["intensity"]
+                        extra = rf"\fscx{z}\fscy{z}\t(0,140,\fscx100\fscy100)"
+                pieces = []
+                i = 0
+                for paragraph in text.splitlines():
+                    if pieces:
+                        pieces.append(r"\N")
+                    for j,word in enumerate(paragraph.split()):
+                        if j:
+                            pieces.append(r"\N" if j%s["words"]==0 else " ")
+                        rgb = item.get("colors",{}).get(str(i),color)
+                        rgb = s["active_color"] if i in active else palette.get(rgb,rgb)
+                        pieces.append(rf"{{\1c&H{rgb[5:7]}{rgb[3:5]}{rgb[1:3]}&}}"+word)
+                        i += 1
+                line(start,end,"Speech","{"+tags+extra+"}"+"".join(pieces))
+
+
+def splice(cmd,video,segments,frame):
+    """One bounded seek per occurrence, appended after the fixed split input."""
+    graph,labels = [],[]
+    for i,seg in enumerate(segments):
+        index = 0 if i==0 else cmd.count("-i")
+        if i:
+            cmd.extend(["-protocol_whitelist","file","-ss",str(seg["start"]),"-t",
+                        str(seg["end"]-seg["start"]),"-i",str(video)])
+        frames = seg["frames"]
+        v = f"[{index}:v:0]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=3,trim=end_frame={frames}"
+        a = f"[{index}:a:0]aresample=48000:first_pts=0,apad,atrim=end_sample={frames*1600},asetpts=PTS-STARTPTS"
+        if seg.get("accent"):
+            strength = seg["accent"]
+            v += f",eq=contrast={1+strength/300}:saturation={1+strength/100}"
+        if seg["transition"]=="fade":
+            fade = min(.15,frames/90)
+            v += f",fade=in:d={fade}"
+            a += f",afade=in:d={fade}"
+        graph.append(v+f"[cut{i}]")
+        labels.append(f"[cut{i}]")
+        if not frame:
+            graph.append(a+f"[sound{i}]")
+            labels.append(f"[sound{i}]")
+    graph.append("".join(labels)+f"concat=n={len(segments)}:v=1:a={int(not frame)}[joined]"+("" if frame else "[voice]"))
+    return ";".join(graph)+";"
+
+
 def subtitles(path, config, cues):
     s = config.get("style", {}).get("settings")
     margin = config["profile"]["caption_margin"]
@@ -29,6 +110,8 @@ Style: Brand,Noto Sans,49,&H00FFFFFF,&H00FFFFFF,&H00101010,&H90000000,-1,0,0,0,1
                   f"{s['outline']},{s['shadow']},5,40,40,0,1\n"
                   f"Style: Brand,Noto Sans,{s['brand_size']},{ass_color('#FFFFFF',s['opacity'])},&H00FFFFFF,"
                   f"{ass_color('#101010',s['opacity'])},&H90000000,-1,0,0,0,100,100,0,0,1,3,1,5,40,40,0,1")
+    if config.get("story") and s["box"]:
+        styles = styles.replace(",100,100,0,0,1,",",100,100,0,0,3,",1)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -42,13 +125,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     rows = [header]
     def line(a, b, style, text):
-        if s:
+        if s and (style=="Brand" or not config.get("story")):
             key = "caption" if style == "Speech" else "brand"
             x, y = round(10.8*s[key+"_x"]), round(19.2*s[key+"_y"])
             text = rf"{{\pos({x},{y})}}" + text
         rows.append(f"Dialogue: 0,{timestamp(a)},{timestamp(b)},{style},,0,0,0,,{text}\n")
     if config["overlays"]:
         line(0, config["duration"], "Brand", r"\N".join(config["overlays"]))
+    if config.get("story"):
+        story_lines(config["story"],s,line)
+        path.write_text("".join(rows))
+        return
     # Group adjacent timed words without interpolating timestamps across gaps.
     groups = []
     for a,b,t in cues:
@@ -103,10 +190,14 @@ def styled_video(cfg, s, width, height):
         chain += f"pad={w}:{panel}:(ow-iw)*{x}:(oh-ih)*{y}:color={bg},"
     if split:
         other = h-panel-gap
+        cues = cfg.get("story",{}).get("cues",{})
+        gate = ""
+        if "footage_start" in cues or "footage_end" in cues:
+            gate = f"drawbox=c={bg}:t=fill:enable='not(between(t,{cues.get('footage_start',0)},{cues.get('footage_end',cfg['duration'])}))',"
         panels = "[main][extra]" if s["primary"] == "top" else "[extra][main]"
         chain += (f"pad={w}:{panel+gap}:0:{0 if s['primary']=='top' else gap}:color={bg}[main];"
                   f"[1:V:0]fps=30,format=yuv420p,scale={w}:{other}:force_original_aspect_ratio=increase,"
-                  f"crop={w}:{other},setsar=1[extra];{panels}vstack=shortest=1,")
+                  f"crop={w}:{other},{gate}setsar=1[extra];{panels}vstack=shortest=1,")
     chain += f"eq=brightness={s['brightness']/100}:contrast={s['contrast']/100}:saturation={s['saturation']/100},"
     if s["temperature"]:
         t = s["temperature"]/500
@@ -143,6 +234,11 @@ def command(video, cfg, encoder, *, frame=False):
         if offset:
             cmd += ["-ss", str(offset % cfg["footage"]["duration"])]
         cmd += ["-protocol_whitelist", "file", "-i", cfg["footage"]["path"]]
+    prefix = ""
+    if cfg.get("story"):
+        segments = cfg["story"]["segments"]
+        cmd[cmd.index("-t")+1] = str(segments[0]["end"]-segments[0]["start"])
+        prefix = splice(cmd,video,segments,frame)
     if s:
         chain = styled_video(cfg, s, w, h)
     elif split:
@@ -166,12 +262,15 @@ def command(video, cfg, encoder, *, frame=False):
             chain += f"setpts=PTS+{offset}/TB,ass=display.ass,setpts=PTS-STARTPTS,"
         else:
             chain += "ass=display.ass,"
+    if prefix:
+        chain = prefix + chain.replace("[0:v:0]","[joined]")
     if frame:
         return cmd + ["-filter_complex", chain + "scale=540:960,format=yuvj420p[v]",
                       "-map", "[v]", "-frames:v", "1", "-q:v", "2", "-update", "1", "-n", "frame.jpg"]
-    chain += "format=yuv420p[v];[0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=" + str(d)
+    voice = "[voice]" if prefix else "[0:a:0]"
+    chain += f"format=yuv420p[v];{voice}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d}"
     layers = [cfg[k] for k in ("music", "sfx") if k in cfg] if s else ([cfg] if "asset" in cfg else [])
-    for index, layer in enumerate(layers, 2 if split else 1):
+    for index, layer in enumerate(layers, cmd.count("-i")):
         asset = layer["asset"]
         kind = asset["kind"]
         music = kind == "music"
@@ -179,9 +278,9 @@ def command(video, cfg, encoder, *, frame=False):
         if s:
             level *= s[kind+"_level"]/100
         if music:
-            seek = (layer.get("seek", 0) + offset) % asset["duration"]
+            seek = (layer.get("seek", 0) + offset + layer.get("start",0)) % asset["duration"]
             cmd += ["-stream_loop", "-1", "-ss", str(seek)]
-            length = d
+            length = layer.get("end",d)-layer.get("start",0)
         else:
             delay = layer["event"]["at"] - offset
             length = layer["length"] + min(0, delay)
@@ -197,6 +296,8 @@ def command(video, cfg, encoder, *, frame=False):
         if fade:
             chain += f"afade=t=out:st={max(0,length-fade)}:d={fade},"
         if music:
+            if layer.get("start"):
+                chain += f"adelay={round(layer['start']*1000)}:all=1,"
             ratio = s["duck"] if s else 6
             chain += f"anull[bed];[bed][key]sidechaincompress=threshold=.035:ratio={ratio}:release=300"
         else:

@@ -141,3 +141,18 @@ dialog .actions {margin-top:8px}
   .inspector {min-height:320px}
   #controls {overflow:visible}
 }
+#timeline {width:min(1150px,96vw);height:90vh;color:var(--ink);padding:16px}
+#timeline .actions,#timeline .row {flex-wrap:wrap;gap:6px;justify-content:flex-start}
+#timeline h2 {margin-right:auto}
+#timeline h3 {margin:16px 0 6px;color:var(--mint)}
+#timeline .row {padding:7px 0;border-bottom:1px solid var(--line)}
+#timeline label {display:grid;gap:3px;color:var(--muted);font-size:12px}
+#timeline input,#timeline select {max-width:160px;width:110px;color:var(--ink)}
+#timeline input[type=number] {width:85px}
+#timeline input[type=checkbox] {width:32px}
+#timeline textarea {width:260px;resize:vertical;background:var(--field);border:1px solid var(--line);color:var(--ink);font:inherit;padding:6px}
+#timeline pre {white-space:pre-wrap;overflow:auto;max-height:240px}
+#result {color:#ffdc89;padding:8px 0}
+.sequence {display:flex;gap:14px;overflow:auto;height:calc(100% - 96px)}
+#tracks {flex:1;min-width:0}
+#screen {position:sticky;top:0;width:30%;max-height:100%;align-self:flex-start}

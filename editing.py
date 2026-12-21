@@ -1,6 +1,7 @@
 """Read DataExtraction and KeyframeAnalysis_V1 sidecars. Plan legal, single-change edits."""
 import json
 import math
+import warnings
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -85,14 +86,16 @@ def contains(text, phrase):
     return bool(re.search(r"(?<!\w)" + re.escape(phrase.casefold()) + r"(?!\w)", text.casefold()))
 
 
-def cues(path):
+def cues(path, details=False):
     # Adapted from KeyframeAnalysis_V1.analyze.cues, including rolling YouTube lines.
     if path.suffix == ".jsonl":
         with path.open() as stream:
             for line in stream:
                 segment = json.loads(line)
                 for part in segment.get("words") or [segment]:
-                    yield part["start"], part["end"], part.get("word", part.get("text", ""))
+                    span = part["start"], part["end"], part.get("word", part.get("text", ""))
+                    precision = "word" if segment.get("words") else "segment"
+                    yield (*span,precision,part.get("speaker",segment.get("speaker"))) if details else span
         return
     previous, last_end = "", -1
     for cue in webvtt.read(str(path)):
@@ -108,7 +111,9 @@ def cues(path):
         times = [start] + [webvtt.Timestamp.from_string(t).in_milliseconds() / 1000
                            for t in parts[1::2]] + [end]
         for a, b, text in zip(times, times[1:], parts[::2]):
-            yield a, b, unescape(re.sub(r"<[^>]+>", "", text))
+            clean = unescape(re.sub(r"<[^>]+>", "", text))
+            precision = "word" if len(times)>2 and len(clean.split())==1 else "cue"
+            yield (a,b,clean,precision,None) if details else (a,b,clean)
 
 
 class Review(HTMLParser):
@@ -140,9 +145,72 @@ def review_data(path):
         raise ValueError(f"Invalid HTML review {path}: {error}") from error
     data = parser.data
     require(not parser.reading and isinstance(data, dict) and data.get("id")
-            and isinstance(data.get("clips"), list) and data["clips"],
+            and isinstance(data.get("clips"), list) and (data["clips"] or data.get("narrative")),
             f"Missing analysis data in {path}. Select an exported HTML review with ranked clips")
     return data
+
+
+def check_extension(report, review):
+    """Reject the optional layer as a unit if its joins or source ranges are unsafe."""
+    n = report["narrative"]
+    json.dumps(n,allow_nan=False)
+    rows = n["transcript"]
+    profile = n["settings"]["profile"]
+    require(isinstance(profile, str) and isinstance(rows, dict), "Invalid transcript or profile")
+    if review:
+        view = review.get("narrative", {})
+        require(view.get("profile") == profile and view.get("candidates") == n["candidates"]
+                and set(view["missing"]) == {k for k,v in report["sources"].items() if v!="used"}
+                and view.get("transcript") == {
+                    i: dict(start=r["start"], end=r["end"], signals=r["signals"],
+                            text=" ".join(p["text"] for p in r["parts"])) for i,r in rows.items()}
+                and view.get("events") == {str(c["rank"]): [{k:e[k] for k in ("start","end","metric")}
+                    for e in c["signals"]] for c in report["highlights"]}, "Different narrative review")
+    clips = {c["rank"]: c for c in report["highlights"]}
+    seen, mapped = set(), set()
+    for c in n["candidates"]:
+        key, rank, anchor = c["id"], c["rank"], c["anchor"]
+        left, right = c["window"]
+        a,b = c["suggested"]
+        require(all(number(t) for t in (left,right,a,b,anchor)) and left <= a <= anchor < b <= right
+                and key not in seen and number(c["score"]), "Invalid narrative bounds, score or ID")
+        seen.add(key)
+        if rank is None:
+            seed = c["seed"]
+            require(type(seed) is int and seed in c["rows"] and rows[str(seed)]["start"] == anchor
+                    and key == f"text-{anchor}-{seed}", "Invalid transcript seed")
+            signals = []
+        else:
+            clip = clips[rank]
+            require(type(rank) is int and c["seed"] is None and key == f"highlight-{clip['id']}"
+                    and anchor == clip["peak"] and rank not in mapped
+                    and left <= clip["start"] and clip["end"] <= right, "Wrong highlight")
+            mapped.add(rank)
+            signals = clip["signals"]
+        require(all(isinstance(c[k], list) for k in ("rows","hooks","payoffs","hook_events","payoff_events","context"))
+                and c["rows"] == sorted(set(c["rows"])), "Invalid role or transcript list")
+        for j in c["hook_events"] + c["payoff_events"]:
+            require(type(j) is int and 0 <= j < len(signals), "Unknown signal")
+        for i in c["hooks"] + c["payoffs"] + [x["row"] for x in c["context"]]:
+            require(type(i) is int and i in c["rows"], "Unknown role row")
+        for i in c["rows"]:
+            row = rows[str(i)]
+            require(type(i) is int and row["start"] < right and row["end"] > left and row["parts"]
+                    and isinstance(row["signals"], list), "Row outside context")
+            for p in row["parts"]:
+                require(number(p["start"]) and number(p["end"])
+                        and row["start"] <= p["start"] < p["end"] <= row["end"]
+                        and isinstance(p["text"], str) and p["text"].strip() and p["precision"] in ("word","segment","cue"),
+                        "Invalid transcript span")
+    require(mapped == clips.keys(), "Missing highlight mapping")
+
+
+def extras(report):
+    return {c["id"]: c for c in report.get("narrative", {}).get("candidates", []) if c["rank"] is None}
+
+
+def selector(value):
+    return value if value.startswith("text-") else int(value)
 
 
 def load_report(path, companion=None):
@@ -160,7 +228,7 @@ def load_report(path, companion=None):
         raise ValueError(f"Invalid analysis JSON {path}: {error}") from error
     require(isinstance(report, dict) and report.get("video_id") and isinstance(report.get("metadata"), dict)
             and (number(report.get("duration")) or report.get("duration_source") == "observed lower bound")
-            and isinstance(report.get("highlights"), list) and report["highlights"],
+            and isinstance(report.get("highlights"), list) and (report["highlights"] or report.get("narrative")),
             f"Expected full analysis JSON with video ID, metadata, duration and highlights in {path}")
     clips = report["highlights"]
     for c in clips:
@@ -174,6 +242,13 @@ def load_report(path, companion=None):
                         and all(k in clip and clip[k] == v for k, v in summary.items())
                         for summary, clip in zip(review["clips"], clips)),
                 f"HTML review and {path} disagree. Select the matching analysis pair")
+    if "narrative" in report or review and "narrative" in review:
+        try:
+            check_extension(report, review)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
+            report.pop("narrative", None)
+            warnings.warn(f"Ignoring invalid or mismatched narrative data ({exc}). Using legacy highlights")
+    require(clips or extras(report), "No usable candidates")
     return report
 
 
@@ -202,20 +277,41 @@ def inputs(folder, analysis, ranks, companion=None):
         require(abs(duration - report["duration"]) <= 2, "Analysis duration mismatch")
     clips = {c["rank"]: c for c in report["highlights"]}
     require(len(clips) == len(report["highlights"]) and len(set(ranks)) == len(ranks)
-            and set(ranks) <= clips.keys(), "Unknown or duplicate rank")
-    selected = [clips[i] for i in ranks]
+            and set(ranks) <= clips.keys() | extras(report).keys(), "Unknown or duplicate rank")
+    selected = []
+    for i in ranks:
+        if isinstance(i, int):
+            selected.append(clips[i])
+        else:
+            c = extras(report)[i]
+            a,b = c["suggested"]
+            selected.append(dict(rank=None, id=i, start=a, end=b, peak=c["anchor"], peak_type="transcript"))
     for c in selected:
         require(0 <= c["start"] <= c["peak"] < c["end"] <= duration + .05, "Invalid clip bounds")
+    windows = {c["rank"] or c["id"]: c["window"] for c in report.get("narrative", {}).get("candidates", [])}
+    report["_duration"] = duration
+    report["_windows"] = {i: windows.get(i, [max(0,c["start"]-30), min(duration,c["end"]+30)])
+                          for i,c in zip(ranks,selected)}
     timed = []
     transcript = None
     for path in [*sorted(folder.glob("*.vtt")), folder / "transcript.jsonl"]:
         key = "captions" if path.suffix == ".vtt" else "transcription"
         if not path.exists() or report.get("sources", {}).get(key, "used") != "used":
             continue
-        timed = [(a, b, t.strip()) for a, b, t in cues(path) if b > a and t.strip()
-                 and any(a < c["end"] and b > c["start"] for c in selected)]
+        parts = []
+        for a,b,raw,precision,speaker in cues(path,details=True):
+            if b<=a or not any(a<end and b>start for start,end in report["_windows"].values()):
+                continue
+            text = re.sub(r"^>>(?!>)\s*", "", raw.strip())
+            if text:
+                parts.append(dict(start=a,end=b,text=text,precision=precision,speaker=speaker,turn=text!=raw.strip()))
+                timed.append((a,b,text))
+        report["_parts"] = parts
         transcript = str(path)
         break
+    if not timed and report.get("narrative"):
+        timed = sorted((p["start"],p["end"],p["text"]) for row in report["narrative"]["transcript"].values()
+                       for p in row["parts"])
     return files[0], streams["video"], report, selected, transcript, timed
 
 

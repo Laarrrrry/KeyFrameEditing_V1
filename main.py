@@ -19,6 +19,7 @@ import editing
 import learning
 import media
 import styles
+import story
 
 
 def progress(label, total, position=0):
@@ -109,8 +110,24 @@ def plan_batch(args, db, folder, analysis):
     rules = json.loads(args.campaign.read_text())
     profile, overlays = editing.campaign(rules, args.platform, args.target_country)
     video, stream, report, clips, transcript, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
-    items = styles.selected(args.style) if args.style is not None else []
+    saved = json.loads(args.plan.read_text()) if getattr(args,"plan",None) else None
+    if getattr(args,"plan",None):
+        editing.require(isinstance(saved,dict),"Expected a story plan object")
+    draft = getattr(args,"draft",None)
+    editing.require(not draft or not draft.resolve().is_relative_to(folder),"Keep drafts outside extraction")
+    if saved is not None or draft:
+        editing.require(len(clips)==1 and args.style!="auto" and not (saved is not None and args.style),
+                        "Use a single candidate. Saved plans include their own style")
+    if saved is not None or draft and not args.style:
+        settings = styles.validate(saved["settings"] if saved is not None else dict(
+            layout="split" if args.split else "fit", footage=args.split or "", arrangement="chronological",
+            captions="captions" not in rules.get("prohibited_edits",[])))
+        items = [dict(name="plan",version=1,settings=settings)]
+    else:
+        items = styles.selected(args.style) if args.style is not None else []
     ids = {s["settings"][k] for s in items for k in ("footage", "music", "sfx")}
+    if any(s["settings"]["auto_assets"] for s in items):
+        ids.add("*")
     library, videos = asset_library(args, rules, ids if items else None)
     footage = videos.get(args.split)
     encoder = video_encoder()
@@ -120,12 +137,42 @@ def plan_batch(args, db, folder, analysis):
     experiments = {}
     rng = random.Random(args.seed)
     for clip in clips:
-        cues, review, presets = editing.plan(clip, timed, rules, profile, overlays, library)
-        if footage or stream["width"]*16 == stream["height"]*9:
+        data = story.evidence(report,clip,timed)
+        planned = {}
+        if items and (saved is not None or draft or all(styles.advanced(x["settings"]) for x in items)):
+            cues,review,presets = [],[],{}
+        else:
+            try:
+                cues, review, presets = editing.plan(clip, timed, rules, profile, overlays, library)
+            except ValueError:
+                if not any(styles.advanced(item["settings"]) for item in items):
+                    raise
+                cues,review,presets = [],[],None
+        if presets and (footage or stream["width"]*16 == stream["height"]*9):
             presets.pop("blur", None)
         ctx = editing.context(report, clip, args.platform, args.target_country, args.account)
+        if data["candidate"]:
+            ctx.update(profile=data["settings"]["profile"], narrative_score=data["candidate"]["score"])
         if items:
-            presets = styles.candidates(items, rules, clip, presets, videos, args.split)
+            choices,errors = {},[]
+            for item in items:
+                key = styles.revision(item)
+                try:
+                    settings = item["settings"].copy()
+                    if saved is not None or draft or styles.advanced(settings):
+                        edit,lines,checks = story.build(data,settings,rules,args.platform,profile,library,videos,saved)
+                        editing.require(not args.split or edit.get("footage",{}).get("id")==args.split,
+                                        "Conflicting split selection")
+                        edit["style"].update(name=item["name"],version=item["version"])
+                        planned[key] = lines,checks
+                        choices[key] = edit
+                    else:
+                        editing.require(presets is not None,"Original clip violates campaign")
+                        choices.update(styles.candidates([item],rules,clip,presets,videos,args.split))
+                except ValueError as error:
+                    errors.append(f"{item['name']} {error}")
+            editing.require(choices,"No compatible style. "+" · ".join(errors))
+            presets = choices
         elif footage:
             ctx["split"] = footage["id"]
             review.append("Check secondary footage and split layout")
@@ -142,6 +189,8 @@ def plan_batch(args, db, folder, analysis):
             name, policy, observations = learning.choose(db, rules, presets, ctx, seed)
             chosen = [name]
         source_id = f"{report['video_id']}@{clip['start']}-{clip['end']}"
+        if clip["rank"] is None:
+            source_id = f"{report['video_id']}@{clip['id']}"
         experiment = args.output.resolve() / uuid4().hex
         common = dict(source_id=source_id, platform=args.platform, target_country=args.target_country,
                       campaign_id=rules["campaign_id"], features=ctx, start=clip["start"],
@@ -149,9 +198,11 @@ def plan_batch(args, db, folder, analysis):
                       overlays=overlays, captions=bool(cues), layout="fit", seed=seed)
         if footage and not items:
             common.update(layout="split", footage=footage)
+        if data["candidate"]:
+            common["candidate_id"] = data["candidate"]["id"]
         variants = [dict(common, variant_id=uuid4().hex, preset=n) | presets[n] for n in chosen]
         details = dict(video=str(video), analysis=str(analysis), transcript=transcript,
-                       highlight=clip, campaign=rules, ffmpeg=version, policy=policy,
+                       highlight=clip, context=data, campaign=rules, ffmpeg=version, policy=policy,
                        observations=observations, candidates=list(presets), batch_seed=args.seed,
                        variants={v["variant_id"]:v["preset"] for v in variants})
         if analysis.suffix.lower() in (".html", ".htm"):
@@ -159,13 +210,16 @@ def plan_batch(args, db, folder, analysis):
         experiments[experiment] = details
         for cfg in variants:
             notes = review
-            if items:
+            lines = cues
+            if cfg["preset"] in planned:
+                lines,notes = planned[cfg["preset"]]
+            elif items:
                 cfg["captions"] = bool(cues) and cfg["style"]["settings"]["captions"]
                 notes = review + ["Check custom framing, caption placement and brand visibility"]
                 if cfg.get("footage"):
                     notes.append("Check secondary footage and split layout")
             cfg["ffmpeg_args"] = media.command(video, cfg, encoder)
-            jobs.append((experiment, cfg, cues if cfg["captions"] else [], notes))
+            jobs.append((experiment, cfg, lines if cfg["captions"] else [], notes))
 
     return experiments, jobs
 
@@ -186,7 +240,7 @@ def batch(db, experiments, jobs, started):
             overlays = cfg["overlays"]
             with TemporaryDirectory(dir=experiment) as temp:
                 stage = Path(temp)
-                if cues or overlays:
+                if cfg["captions"] or overlays:
                     media.subtitles(stage / "display.ass", cfg, cues)
                 save(stage / "editing_config.json", cfg)
                 effect = cfg["preset"].partition("/")[0]
@@ -231,7 +285,7 @@ def argument_parser():
         cmd.add_argument("--input", type=path_arg, help="Extraction directory (auto beside report or in extraction/)")
         cmd.add_argument("--analysis", type=path_arg, help="HTML review or full JSON (default: INPUT/highlights.json)")
         cmd.add_argument("--analysis-json", type=path_arg, help="Full analysis if separate from the HTML review")
-        cmd.add_argument("--ranks", nargs="+", type=int, default=[1])
+        cmd.add_argument("--ranks", nargs="+", type=editing.selector, default=[1])
         cmd.add_argument("--campaign", required=True, type=path_arg)
         cmd.add_argument("--platform", choices=editing.PROFILES, required=True)
         cmd.add_argument("--target-country", type=str.upper, default="ANY",
@@ -244,6 +298,10 @@ def argument_parser():
         cmd.add_argument("--style", help="Enabled style name or auto for adaptive selection among enabled styles")
         cmd.add_argument("--output", type=path_arg, default=Path("output"))
         cmd.add_argument("--seed", type=int, default=secrets.randbits(32))
+        if mode == "edit":
+            plans = cmd.add_mutually_exclusive_group()
+            plans.add_argument("--draft",type=path_arg,help="Write one editable story plan without rendering")
+            plans.add_argument("--plan",type=path_arg,help="Revalidate and render a saved story plan")
         if mode == "train":
             cmd.add_argument("--variants", type=int, help="Default 5, capped at the number of compatible custom styles")
     sub.add_parser("feedback").add_argument("--input", type=path_arg, required=True)
@@ -263,6 +321,11 @@ def main():
             started = monotonic()
             print("Loading campaign and highlights", file=sys.stderr)
             experiments, jobs = prepare(args)
+            if getattr(args,"draft",None):
+                with args.draft.open("x") as output:
+                    json.dump(jobs[0][1]["story"],output,indent=2,allow_nan=False)
+                print(args.draft)
+                return
             with closing(learning.connect(args.db)) as db:
                 batch(db, experiments, jobs, started)
         elif args.command == "status":

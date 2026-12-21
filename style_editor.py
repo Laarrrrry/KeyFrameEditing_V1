@@ -11,10 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import ai
 import editing
 import main
 import media
 import styles
+import story
+import learning
+from contextlib import closing
 
 ROOT = Path(__file__).resolve().parent
 LAST = ROOT / ".keyframe/last-edit.args"
@@ -44,6 +48,10 @@ class Studio:
             folder = args.input or editing.extraction(analysis)
             self.video, _, report, clips, _, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
         audio, self.footage = main.asset_library(args, self.rules, {"*"})
+        self.args,self.audio = args,audio
+        if sample:
+            report.update(_windows={1:[0,6]},_duration=6)
+        self.contexts = [story.evidence(report,c,timed) for c in clips]
         self.encoder = main.video_encoder()
         self.scenes = []
         self.info = dict(source=report["video_id"], campaign=self.rules["campaign_id"], platform=args.platform,
@@ -51,11 +59,13 @@ class Studio:
                          current=args.style, split=args.split, clips=[], blocked=self.rules.get("prohibited_edits", []),
                          required=self.rules.get("required_captions", False))
         for clip in clips:
-            cues, _, presets = editing.plan(clip, timed, self.rules, self.profile, self.overlays, audio)
+            # A source trim may need shortening before the assembled story meets campaign duration.
+            source_profile = dict(self.profile,min_seconds=0,max_seconds=float("inf"))
+            cues, _, presets = editing.plan(clip, timed, self.rules, source_profile, self.overlays, audio)
             assets = {k: [p.split("/", 1)[1] for p in presets if p.startswith(k+"/")] for k in ("music", "sfx")}
             assets["footage"] = list(self.footage)
             self.scenes.append((clip, cues, presets))
-            self.info["clips"].append(dict(rank=clip["rank"], duration=round(clip["end"]-clip["start"], 6),
+            self.info["clips"].append(dict(rank=clip["rank"] or clip["id"], duration=round(clip["end"]-clip["start"], 6),
                                            peak=round(clip["peak"]-clip["start"], 6), assets=assets,
                                            captions=bool(cues), event=clip["peak_type"]))
 
@@ -88,13 +98,52 @@ class Studio:
                             result.stderr.decode(errors="replace")[-500:] or "No frame here. Seek earlier.")
             return path.read_bytes()
 
+    def story_request(self,route,data):
+        i = data["index"]
+        editing.require(type(i) is int and 0<=i<len(self.scenes),"Invalid clip")
+        context = self.contexts[i]
+        plan = data.get("plan")
+        if route=="/suggest":
+            config = ai.load()
+            editing.require(config["enabled"],"AI is disabled in Python AI settings")
+            editing.require(data.get("destination")==ai.status(config),"AI settings changed. Refresh Studio")
+            feedback = []
+            if self.args.db.exists():
+                with closing(learning.readonly(self.args.db)) as db:
+                    feedback = [dict(row) for row in db.execute("""SELECT preset, count(*) samples, avg(net) mean_net
+                        FROM variants JOIN campaigns ON campaign=id JOIN feedback USING(variant_id)
+                        WHERE rules=? AND variants.platform=? AND mature AND net IS NOT NULL
+                        GROUP BY preset ORDER BY samples DESC LIMIT 12""",
+                        (learning.snapshot(self.rules),self.args.platform))]
+            story.suggest(context,plan,self.rules,self.info["clips"][i]["assets"],feedback,config,data.get("card"))
+        settings = styles.validate(plan["settings"] if plan is not None else data["settings"])
+        cfg,lines,_ = story.build(context,settings,self.rules,self.args.platform,self.profile,self.audio,self.footage,plan)
+        if route!="/movie":
+            return dict(plan=cfg["story"],context=context)
+        cfg.update(profile=dict(self.profile,width=540),preset="preview")
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            media.subtitles(folder/"display.ass",cfg,lines)
+            result = subprocess.run(media.command(self.video,cfg,self.encoder),cwd=tmp,capture_output=True,timeout=240)
+            editing.require(result.returncode==0,result.stderr.decode(errors="replace")[-500:])
+            return (folder/"video.mp4").read_bytes()
+
     def handle(self, route, data):
+        if route in ("/story","/suggest","/movie"):
+            return self.story_request(route,data)
         if route == "/state":
-            return self.info | {"styles": catalog()}
+            try:
+                destination = ai.status(ai.load())
+            except main.ERRORS:
+                destination = None
+            return self.info | {"styles": catalog(), "ai": destination}
         if route == "/save":
             settings = styles.validate(data["settings"])
             if data["enabled"]:
-                self.plan(data["index"], settings)
+                if styles.advanced(settings):
+                    self.story_request("/story",dict(index=data["index"],settings=settings))
+                else:
+                    self.plan(data["index"], settings)
             saved = styles.save(data["name"], settings, data["enabled"], data.get("previous"))
             return dict(name=saved["name"], styles=catalog())
         if route in ("/frame", "/clip"):
@@ -135,12 +184,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, "text/plain", b"Open the full link printed in your Linux terminal.")
         try:
             size = int(self.headers.get("Content-Length", 0))
-            editing.require(0 < size <= 32768, "Invalid request size")
+            editing.require(0 < size <= 1048576, "Invalid request size")
             data = json.loads(self.rfile.read(size))
             editing.require(isinstance(data, dict), "Invalid request")
             with self.server.lock:
                 payload = self.server.studio.handle(self.path, data)
-            mime = {"/frame": "image/jpeg", "/clip": "video/mp4"}.get(self.path, "application/json")
+            mime = {"/frame": "image/jpeg", "/clip": "video/mp4", "/movie": "video/mp4"}.get(self.path, "application/json")
             if not isinstance(payload, bytes):
                 payload = json.dumps(payload, allow_nan=False).encode()
         except main.ERRORS + (subprocess.TimeoutExpired,) as exc:

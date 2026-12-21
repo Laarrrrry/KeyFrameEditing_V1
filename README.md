@@ -136,6 +136,58 @@ The original recording is separate. Use `--input` for **one extraction directory
 
 Direct `--analysis /path/to/highlights.json` still works for tagged and older untagged results. Omitting `--analysis` with explicit `--input` still reads `INPUT/highlights.json`.
 
+## Story plans
+
+Open **Review → 6** in the Python command builder. Choose a style and set **Story**, **Emphasis** and **Commentary** in the inspector. The original viewer previews the source trim. **Story plan** opens the assembled sequence. **New from style** rebuilds it from the inspector and replaces that clip's draft. Save a reusable style separately from a clip's plan.
+
+* Expand the evidence to see source seconds, transcript precision, speakers, missing inputs and detected roles. Numeric ranks still select the original highlights. The builder also lists transcript-only IDs. Paste an entire ID in place of a rank. They keep their original null rank.
+* **Legacy** keeps the original trim. **Chronological** uses the suggested trim. **Story** looks for an earlier hook, related context and a resolution near the anchor. **Preview** can repeat the payoff opening when both preview and repeat are allowed. **Direct** starts near the anchor. **Manual** starts from the original. **AI** starts with a deterministic story until you request a proposal.
+* Add, move, duplicate or remove occurrences. Start and end on a segment are half-open source seconds. Keep the anchor inside a segment. Source edits stay inside the analysis window, or up to 30 seconds either side of a legacy trim. The output clock accumulates whole 30 fps frames. A fade uses the start of the incoming segment and adds no time. Segment accent affects the primary source before compositing. The peak effect applies to the assembled frame.
+* Dialogue follows each occurrence. Use the text field for corrections and line breaks. Under **Appearance and word colors**, select a phrase, choose a color and apply it. Text and timing corrections drop automatic word tracking for that line. An unsplittable cue can exceed the word target. Its original timing takes precedence. Automatic emphasis uses keywords, punctuation and repeated words for importance. Polarity comes from manual or model choices.
+* Commentary, explicit timing corrections and cues use output seconds. After a cut change, check their placement before choosing **Confirm output timing**. Restore or clear orphaned dialogue corrections. Revalidate to refresh dialogue and segment output times. Check safe areas and line wrapping in **Preview all**, especially with large fonts. Collision checks compare time and vertical positions and cannot measure the final glyphs.
+* Asset matching uses the existing permission checks, event labels, category, genre, mood and intensity. Select split layout to enable supplementary footage. Leave an asset empty and enable matching for automatic selection. Comma-separated footage categories restrict choices. The plan supports one ducked music bed, one sound effect and one split video. Use output cues for their timing. Outside the footage interval the secondary panel shows the background.
+* **Save JSON** downloads the validated plan. Keep it private because it includes dialogue. Use **Import** to resume. On a remote session, transfer the JSON back to the editing machine and use **Review → 7** in an edit job for the same single candidate. The saved style travels with the plan. Export rebuilds filters and rechecks the source, evidence, campaign, platform and library. Keep the media, fonts, asset files and FFmpeg version unchanged for repeatable results.
+
+Example with a single candidate and no external assets
+
+```bash
+args=(edit --analysis /path/to/report.html --input /path/to/extraction --ranks 2
+      --campaign examples/campaign.json --platform youtube_shorts --no-assets)
+python main.py "${args[@]}" --draft story.json
+python main.py "${args[@]}" --plan story.json
+```
+
+A draft uses chronological timing by default. Add `--style NAME` when drafting to use an enabled format. CLI edits belong in `segments`, `settings`, `editorial`, `cues` or `overrides` keyed by a dialogue line's `key`. Colors map zero-based word indices to palette names or hex colors. Dialogue and output boundaries are rebuilt. Keep the identity unchanged. Review generated edits for factual accuracy, timing and context. Rendering still writes the experiment, configuration, compliance report and feedback record.
+
+### AI settings
+
+Run `python command_builder.py` on the editing machine and choose **11 · AI settings**. AI starts off unless you already opted into Ollama with `KEYFRAME_MODEL`. Saved settings take precedence over that legacy variable.
+
+1. Choose **Configure or switch provider**. Pick a provider, enter the exact model ID and paste your key at the hidden prompt. Custom servers also ask for the API root. Each provider remembers its own connection. Changing a custom server address clears its previous saved key.
+2. Choose **Save and enable AI** or **Save with AI disabled**. **Test** sends a tiny JSON request when enabled. It can incur a charge and uses no clip data.
+3. Open or refresh Studio. Select **Story plan → Suggest**. Confirm the destination before sending. Use the AI arrangement for suggested cuts, mixed or AI commentary for cards and semantic coloring for emphasis. Lock approved cuts and cards. Existing dialogue corrections or commentary prevent AI rearrangement. **Rewrite** targets one unlocked card.
+4. **Disable AI** blocks all model calls, including requests from previously opened tabs. Refresh the browser to hide AI actions. Manual editing, automatic rules, saved plans and the existing rewards learner still work. Disabling keeps saved credentials. **Forget saved key** removes the current provider's key and disables AI.
+
+| Provider | Connection | Optional environment variable |
+|---|---|---|
+| OpenAI | Chat Completions model with JSON mode | `OPENAI_API_KEY` |
+| Anthropic Claude | Messages API | `ANTHROPIC_API_KEY` |
+| Google Gemini | Gemini Developer API, model ID without `models/` | `GEMINI_API_KEY` |
+| Ollama | Default `http://127.0.0.1:11434` | Key optional |
+| OpenAI-compatible | Example `http://127.0.0.1:1234/v1` | Key optional |
+
+For your own model, start a compatible inference server separately and load the model there. Enter the model ID served by that process. The editor appends `/api/chat` for Ollama and `/chat/completions` for compatible servers. Use HTTPS off-machine or forward a remote server to a loopback port. Loopback refers to the machine running Python. Only use trusted endpoints. No model is downloaded automatically.
+
+The menu stores keys in plaintext in `~/.config/keyframe-editing/ai.json` with owner-only permissions (600). For environment-only credentials, clear any saved key with `-` and set the variable before launching the editor. Blank input keeps an existing key. Credentials stay out of Studio, editing plans and command presets.
+
+Suggestions send the selected contextual transcript, analysis, campaign, draft, eligible asset IDs and aggregate feedback to the selected server. Audio and video stay local. Review any sensitive data before confirming. The editor checks proposed cuts, captions and assets before preview. Failed requests leave the browser draft intact. Always review meaning and accuracy manually.
+
+### Checking analyzer compatibility
+
+The optional JSON `narrative` extension is joined by video, rank, highlight ID and peak. HTML supplies a projection that is compared with the full JSON. A failed optional join warns and falls back to legacy highlights. A mismatched base pair still fails. Keep the full JSON with the HTML. The observed upstream release has no independent narrative file, per-word acoustic scores or scene-change track. Scores are heuristic points.
+
+Run `python -m unittest` locally. To include the real integration test set `KFE_REVIEW` to an upgraded HTML pair's HTML path, `KFE_LEGACY` to the corresponding tagged legacy report and `KFE_INPUT` to the matching extraction. Use reports from the same extraction with unchanged ranks and at least one extra candidate. Source media and transcripts stay outside the repository.
+
 ## Direct editing and training
 
 Replace the paths and example campaign terms for your recording. All commands work without the builder.
@@ -193,7 +245,7 @@ python main.py status
 
 ## Reuse and limits
 
-Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. With built-in presets only split footage can be pinned by ID. A custom style can specify approved music and effects too. There is no free-text editing prompt, manual category override, transition editor, automatic split selection or reference-video training. Tags come from the report. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
+Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. With built-in presets only split footage can be pinned by ID. A custom style can specify approved music and effects too. Story formats add manual controls and optional local suggestions. Reference-video training is unavailable. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
 
 [FFmpeg and FFprobe](https://ffmpeg.org/legal.html) (LGPL 2.1+ or GPL depending on build), [libass](https://github.com/libass/libass) (ISC), [OpenH264](https://github.com/cisco/openh264/blob/master/LICENSE) (BSD-2-Clause) or [x264](https://code.videolan.org/videolan/x264) (GPL 2+ for the open-source build) handle media. The analyzer's rolling-caption logic uses [webvtt-py](https://github.com/glut23/webvtt-py) (MIT). [tqdm](https://github.com/tqdm/tqdm) (MPL 2.0 and MIT) handles progress. [MABWiser](https://github.com/fidelity/mabwiser) (Apache 2.0) and its [scikit-learn](https://github.com/scikit-learn/scikit-learn) dependency (BSD-3-Clause) handle learning. SQLite is public domain.
 

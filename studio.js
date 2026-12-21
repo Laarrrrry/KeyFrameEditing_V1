@@ -17,7 +17,7 @@ function icon(name) {
   svg.setAttribute("viewBox","0 0 24 24");
   svg.setAttribute("aria-hidden","true");
   const path=document.createElementNS(svg.namespaceURI,"path");
-  for (const [k,v] of Object.entries({d:icons[name],fill:["play","stop"].includes(name)?"currentColor":"none",
+  for (const [k,v] of Object.entries({d:icons[name]||icons.format,fill:["play","stop"].includes(name)?"currentColor":"none",
       stroke:"currentColor","stroke-linejoin":"round","stroke-linecap":"round","stroke-width":1.7})) path.setAttribute(k,v);
   svg.append(path);
   return svg;
@@ -234,7 +234,7 @@ function shelf() {
       versions.onchange=()=>{
         if(versions.value) {
           undo.push(draft); redo=[];
-          replaceDraft(s.history.find(v=>v.version===+versions.value).settings);
+          replaceDraft({...defaults,...s.history.find(v=>v.version===+versions.value).settings});
           versions.value="";
         }
       };
@@ -263,8 +263,8 @@ function field(key,[label,example,...limits]) {
   const input=el("input");
   const row=el("label",label);
   row.id="field-"+key;
-  input.id=key;
-  row.htmlFor=key;
+  input.id=key==="context"?"story-context":key;
+  row.htmlFor=input.id;
   if(typeof example==="boolean") {
     input.type="checkbox";
     input.setAttribute("role","switch");
@@ -295,9 +295,9 @@ function field(key,[label,example,...limits]) {
       fill(input);
     };
     row.append(number,input);
-  } else if(limits[0]==="text") {
+  } else if(["notes","text"].includes(limits[0])) {
     input.type="text";
-    input.maxLength=20;
+    input.maxLength=limits[0]==="notes"?1500:20;
     input.placeholder="Optional";
     input.value=draft[key];
     let first=true;
@@ -397,6 +397,7 @@ $("#saveForm").onsubmit=async e=>{
 };
 async function init() {
   info=await api("state");
+  $("#suggest").hidden=!info.ai;
   defaults=Object.fromEntries(Object.values(info.controls).flatMap(group=>Object.entries(group).map(([k,v])=>[k,v[1]])));
   info.clips.forEach((c,i)=>$("#clip").add(new Option("Rank "+c.rank+"   ·   "+c.duration.toFixed(2)+"s",i)));
   starters=templates();
@@ -429,7 +430,7 @@ async function init() {
     preview(true);
   };
   document.addEventListener("keydown",event=>{
-    if(dialog.open||!(event.metaKey||event.ctrlKey)||event.target.type==="number") return;
+    if(timeline.open||dialog.open||!(event.metaKey||event.ctrlKey)||event.target.type==="number") return;
     if(event.key.toLowerCase()==="z") {
       event.preventDefault();
       (event.shiftKey?$("#redo"):$("#undo")).click();
@@ -439,3 +440,173 @@ async function init() {
   window.onbeforeunload=event=>{if(dirty){event.preventDefault();event.returnValue="";}};
 }
 init().catch(error=>{$("#loading").hidden=true;message(error);});
+
+// Each clip owns a draft. The server always rebuilds the output clock and speech.
+const stories=new Map(), timeline=$("#timeline"), tracks=$("#tracks"), result=$("#result");
+const currentPlan=()=>stories.get(index)?.plan;
+function action(name,fn) {
+  const button=el("button",name,"secondary");
+  button.onclick=fn;
+  return button;
+}
+function editor(row,label,obj,key,value,choices,onedit) {
+  const wrap=el("label",label);
+  const input=el(choices?"select":key==="text"?"textarea":"input");
+  if(choices) for(const v of choices) input.add(new Option(v,v));
+  if(typeof value==="boolean") {
+    input.type="checkbox";
+    input.checked=value;
+  } else {
+    if(typeof value==="number") { input.type="number"; input.step="any"; }
+    input.value=value;
+  }
+  input.onchange=()=>{
+    const val=input.type==="checkbox"?input.checked:input.type==="number"?input.valueAsNumber:input.value;
+    if(onedit) onedit(val); else obj[key]=val;
+    result.textContent="Changes pending · validate to update timing and preview";
+  };
+  wrap.append(input);
+  row.append(wrap);
+  return input;
+}
+function renderTracks() {
+  const {plan:p,context:c}=stories.get(index), s=p.settings;
+  tracks.replaceChildren();
+  function row(label="") {
+    const r=el("div",label,"row");
+    tracks.append(r);
+    return r;
+  }
+  const evidence=el("details");
+  evidence.append(el("summary",(c.candidate?.id||"Legacy")+" · source "+c.window.join(" – ")+"s · peak "+c.highlight.peak+"s · evidence"),
+                  el("pre",JSON.stringify(c,null,2)));
+  tracks.append(evidence,el("p",p.assessment||""),el("p",p.review.join(" · ")));
+  tracks.append(el("h3","Source segments · "+p.duration.toFixed(2)+"s output"));
+  const cuts=p.segments;
+  if(info.ai) editor(row(),"Lock cuts for AI",p,"lock_cuts",p.lock_cuts??false);
+  else tracks.append(el("p","AI off · Configure in Python → AI settings"));
+  const duplicate=x=>({...x,id:crypto.randomUUID()});
+  cuts.forEach((x,i)=>{
+    const r=row((i+1)+" · "+(x.output_start??0).toFixed(2)+"s →");
+    editor(r,"Role",x,"role",x.role);
+    for(const k of ["start","end"]) editor(r,title(k),x,k,x[k]);
+    editor(r,"Transition",x,"transition",x.transition,["cut","fade"]);
+    if(s.segment_accent) editor(r,"Source accent",x,"accent",x.accent??0);
+    function move(j) {
+      if(j>=0&&j<cuts.length) {cuts.splice(j,0,...cuts.splice(i,1));renderTracks();}
+    }
+    r.append(action("↑",()=>move(i-1)),action("↓",()=>move(i+1)),
+      action("Duplicate",()=>{cuts.splice(i+1,0,duplicate(x));renderTracks();}),
+      action("Remove",()=>{cuts.splice(i,1);renderTracks();}));
+  });
+  row().append(action("Add segment",()=>{cuts.push(duplicate({role:"context",start:c.window[0],end:c.window[0]+2,transition:"cut"}));renderTracks();}),
+    action("Chronological",()=>{cuts.sort((a,b)=>a.start-b.start);renderTracks();}),
+    action("Confirm output timing",()=>{delete p.mapping;result.textContent="Output positions retained. Validate again.";}));
+  tracks.append(el("h3","Output cues · seconds from first frame"));
+  const cues=row();
+  for(const k of ["effect","sfx","music_start","music_end","footage_start","footage_end"]) {
+    const input=editor(cues,title(k),p.cues,k,p.cues[k]??0,null,v=>{
+      if(Number.isNaN(v)) delete p.cues[k]; else p.cues[k]=v;
+    });
+    if(!(k in p.cues)) input.value="";
+    input.placeholder="Auto";
+  }
+  const assets=row();
+  for(const k of ["music","sfx","footage"]) editor(assets,title(k),s,k,s[k],["",...clip().assets[k]]);
+  for(const k of ["music_level","sfx_level","punch","accent","effect_ms","repeat"]) editor(assets,title(k),s,k,s[k]);
+  editor(assets,"Payoff preview",s,"preview_payoff",s.preview_payoff);
+  function caption(item,i,card) {
+    const r=row(card?"Card "+(i+1):item.segment+" · "+item.precision);
+    const patch=()=>card?item:(p.overrides[item.key]??={});
+    const get=k=>card?item[k]:(p.overrides[item.key]?.[k]??item[k]);
+    function edit(k,value,choices) {
+      return editor(r,title(k),item,k,get(k)??value,choices,v=>patch()[k]=v);
+    }
+    const text=edit("text","");
+    for(const k of ["start","end"]) edit(k,0);
+    if(card) edit("purpose","context",s.purposes.split(",").map(v=>v.trim()));
+    edit("disabled",false);
+    edit("locked",false);
+    const more=el("details"), body=el("div","","row");
+    more.append(el("summary","Appearance and word colors"),body);
+    for(const [k,v,options] of [
+      ["font",card?s.card_font:s.font,info.controls.Captions.font[2]],
+      ["font_size",card?s.card_size:s.font_size],["caption_x",card?48:s.caption_x],
+      ["caption_y",card?s.card_y:s.caption_y],["text_color",card?s.card_color:s.text_color],
+      ["animation",card?s.card_animation:s.animation,["none","fade","pop"]]
+    ]) editor(body,title(k),item,k,get(k)??v,options,val=>patch()[k]=val);
+    const colors=()=>patch().colors??={...get("colors")};
+    const color=el("input");color.type="color";color.value="#ffe361";
+    body.append(el("p","Select words in the text field, then apply a color."),color,
+      action("Color selection",()=>{
+        [...text.value.matchAll(/\S+/g)].forEach((m,j)=>{
+          if(m.index<text.selectionEnd&&m.index+m[0].length>text.selectionStart) colors()[j]=color.value;
+        });
+        renderTracks();
+      }),action("Clear colors",()=>{patch().colors={};renderTracks();}),
+      el("p",JSON.stringify(get("colors")||{})));
+    r.append(more);
+    if(card) r.append(action("Duplicate",()=>{p.editorial.push(structuredClone(item));renderTracks();}),
+      action("Remove",()=>{p.editorial.splice(i,1);renderTracks();}),
+      ...(info.ai&&!item.locked&&["mixed","AI"].includes(s.editorial)
+        ?[action("Rewrite",()=>runStory("suggest",i))]:[]));
+    else r.append(action("Restore",()=>{delete p.overrides[item.key];runStory("story");}));
+  }
+  tracks.append(el("h3","Commentary · output seconds"));
+  const cards=row();
+  editor(cards,"Mode",s,"editorial",s.editorial,info.controls.Commentary.editorial[2]);
+  cards.append(action("Add card",()=>{
+    if(s.editorial==="off") s.editorial="manual";
+    p.editorial.push({start:0,end:Math.min(2,p.duration),text:"",purpose:s.purposes.split(",")[0].trim()});
+    renderTracks();
+  }));
+  p.editorial.forEach((item,i)=>caption(item,i,true));
+  tracks.append(el("h3","Dialogue · output seconds"));
+  row().append(action("Clear all corrections",()=>{p.overrides={};runStory("story");}));
+  p.dialogue.forEach((item,i)=>caption(item,i,false));
+}
+async function runStory(mode,card,imported) {
+  if(mode==="suggest" && (!info.ai || !confirm(
+    "Send selected transcript, analysis, campaign, plan, asset IDs and feedback summary to "+
+    info.ai.provider+" ("+info.ai.model+") at "+info.ai.root+"?"))) return;
+  const plan=mode==="new"?null:imported||currentPlan();
+  result.textContent="Checking plan…";
+  timeline.inert=true;
+  try {
+    const data={index,settings:draft,plan,card,destination:info.ai};
+    const response=await api(mode==="suggest"?"suggest":"story",data);
+    stories.set(index,response);
+    renderTracks();
+    $("#screen").hidden=true;
+    $("#screen").pause();
+    result.textContent="Validated · review the sequence before publishing";
+    if(mode==="movie") {
+      result.textContent="Rendering preview…";
+      blobTo($("#screen"),await api("movie",{index,plan:response.plan}));
+      result.textContent="Preview ready";
+    }
+    if(mode==="download") {
+      const a=el("a");
+      a.download="story-"+clip().rank+".json";
+      a.href=URL.createObjectURL(new Blob([JSON.stringify(response.plan,null,2)],{type:"application/json"}));
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    }
+  } catch(e) { result.textContent=e.message+" · Previous edits retained"; }
+  finally {timeline.inert=false;}
+}
+$("#story").onclick=()=>{
+  stop();timeline.showModal();tracks.replaceChildren();result.textContent="";$("#screen").hidden=true;
+  if(currentPlan()) renderTracks(); else runStory("new");
+};
+$("#exit").onclick=()=>timeline.close();
+timeline.onclose=()=>$("#screen").pause();
+$("#rebuild").onclick=()=>{if(!currentPlan()||confirm("Replace this draft with the current style?")) runStory("new");};
+$("#loadStory").onclick=()=>{
+  const file=el("input");file.type="file";file.accept=".json";
+  file.onchange=async()=>{
+    try { await runStory("story",undefined,JSON.parse(await file.files[0].text())); }
+    catch(e) {result.textContent=e.message;}
+  };
+  file.click();
+};
+for(const k of ["suggest","movie","download","check"]) $("#"+k).onclick=()=>runStory(k);

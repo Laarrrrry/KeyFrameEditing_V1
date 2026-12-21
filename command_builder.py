@@ -9,12 +9,14 @@ import shlex
 import sqlite3
 import subprocess
 import sys
+import warnings
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
 try:
+    import ai
     import main
     import editing
     import learning
@@ -201,10 +203,12 @@ def choose_ranks(report, current):
     print(f"{len(clips)} highlights for {report['video_id']}. Enter one or more ranks separated by spaces.")
     for c in clips[:10]:
         print(f"[{c['rank']}] {c['end']-c['start']:.2f}s  {c['peak_type']}  {' '.join(c.get('vibes', []))}")
-    value = ask("Ranks", " ".join(map(str, current)))
+    for key,c in editing.extras(report).items():
+        print(f"[{key}] transcript at {c['anchor']}s")
+    value = ask("Ranks or transcript IDs", " ".join(map(str, current)))
     if value:
-        ranks = list(map(int, value.replace(",", " ").split()))
-        editing.require(ranks and len(set(ranks)) == len(ranks) and set(ranks) <= {c["rank"] for c in clips},
+        ranks = list(map(editing.selector, value.replace(",", " ").split()))
+        editing.require(ranks and len(set(ranks)) == len(ranks) and set(ranks) <= {c["rank"] for c in clips} | editing.extras(report).keys(),
                         "Choose distinct ranks from this report")
         return ranks
 
@@ -417,7 +421,8 @@ def review(job):
         print(f"Ranks {job['ranks']} · {exports} exports · {look}")
         print(shlex.join(command(args)))
         i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only",
-                            "Choose visual style", "Open style editor with these clips"], back="Cancel")
+                            "Choose visual style", "Open style and story editor",
+                            *(["Load or clear saved story plan"] if job["command"]=="edit" else [])], back="Cancel")
         if not i:
             return
         try:
@@ -426,6 +431,13 @@ def review(job):
                 continue
             if i == 5:
                 select(job, "style")
+                continue
+            if i == 7:
+                value = ask("Plan JSON path",optional=True)
+                if value is not None:
+                    job["plan"] = main.path_arg(value) if value else None
+                    if value:
+                        job["style"] = job["split"] = None
                 continue
             parsed = main.argument_parser().parse_args(args)
             if i == 6:
@@ -968,12 +980,91 @@ def train():
         return status()
 
 
+def ai_settings():
+    while True:
+        data = ai.load()
+        provider = data["provider"]
+        name, default, env = ai.PROVIDERS[provider]
+        profile = data["profiles"].get(provider, {})
+        source = "saved locally" if profile.get("key") else (
+            "environment" if env and os.getenv(env) else "none")
+        print(f"\nAI {'enabled' if data['enabled'] else 'disabled'} · {name} · {profile.get('model','no model')}")
+        print(f"Server {profile.get('root',default)} · Key {source}")
+        choice = menu("AI settings", ["Configure or switch provider", "Disable AI" if data["enabled"] else "Enable AI",
+                                      "Test with a small prompt (may incur charges)", "Forget saved key"])
+        if not choice:
+            return
+        try:
+            if choice == 1:
+                i = menu("Provider", [v[0] for v in ai.PROVIDERS.values()])
+                if not i:
+                    continue
+                provider = list(ai.PROVIDERS)[i-1]
+                name, default, env = ai.PROVIDERS[provider]
+                profile = data["profiles"].get(provider, {}).copy()
+                root = profile.get("root", default)
+                if provider in ai.CUSTOM:
+                    previous = root
+                    root = ask("Server root (include /v1 for OpenAI-compatible servers)", root)
+                    if not root:
+                        continue
+                    root = root.rstrip("/")
+                    if previous != root:
+                        profile.pop("key", None)
+                ai.endpoint(provider, root)
+                model = ask("Exact model ID", profile.get("model",""))
+                if not model:
+                    continue
+                profile.update(root=root, model=model)
+                print(f"Destination {root}")
+                print(f"Saved keys are plaintext in {ai.CONFIG} with owner-only permissions.")
+                if env:
+                    print(f"Leave blank to keep the saved key or use {env}.")
+                else:
+                    print("Leave blank to keep the saved key or use no authentication.")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    try:
+                        key = getpass.getpass("API key (hidden, - clears, /back cancels) > ").strip()
+                    except getpass.GetPassWarning:
+                        raise ValueError("Use an interactive terminal for hidden key entry") from None
+                if key == "/back":
+                    continue
+                if key == "-":
+                    profile.pop("key", None)
+                elif key:
+                    profile["key"] = key
+                data["profiles"][provider] = profile
+                data["provider"] = provider
+                mode = menu("Save connection", ["Save and enable AI", "Save with AI disabled"])
+                if not mode:
+                    continue
+                data["enabled"] = mode == 1
+            elif choice == 2:
+                data["enabled"] = not data["enabled"]
+            elif choice == 3:
+                reply = ai.ask(data, 'Return {"ok":true}.', {"test": True})
+                editing.require(reply.get("ok") is True, "Model did not return the requested test JSON")
+                print("Connection verified")
+                continue
+            elif choice == 4:
+                profile.pop("key", None)
+                data["enabled"] = False
+            if data["enabled"]:
+                ai.connection(data)
+            ai.save(data)
+            print("Saved. Refresh any open Studio tabs.")
+        except main.ERRORS as error:
+            error_message(error)
+
+
 def run():
     actions = {"Create edited clips": lambda: configure("edit"), "Train editing system": train,
                "Evaluate results (read-only status)": status, "Provide publication feedback": feedback,
                "Inspect training data": inspect_data, "Campaigns and presets": presets,
                "Manage external assets": manage_assets, "Reuse previous session": lambda: presets(True),
-               "Retrieve generated video to Mac Downloads": retrieve, "Visual style editor": visual_styles}
+               "Retrieve generated video to Mac Downloads": retrieve, "Visual style editor": visual_styles,
+               "AI settings": ai_settings}
     code = 0
     while True:
         try:

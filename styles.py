@@ -71,6 +71,62 @@ CONTROLS = {
         "opacity": ("Opacity", 95, 30, 100),
     },
 }
+ORIGINAL = {k for group in CONTROLS.values() for k in group}
+CONTROLS.update({
+    "Story": {
+        "description": ("Description", "", "notes"),
+        "category": ("Content category", "", "notes"),
+        "audience": ("Audience", "", "notes"),
+        "platform": ("Target", "any", ["any", "youtube_shorts", "instagram_reels", "tiktok"]),
+        "tone": ("Tone", "", "notes"),
+        "instructions": ("AI instructions", "", "notes"),
+        "use_profile": ("Use detection profile", True),
+        "extras": ("Allow transcript candidates", True),
+        "arrangement": ("Structure", "legacy", ["legacy","chronological","story","preview","direct","manual","AI"]),
+        "minimum": ("Minimum seconds", 0, 0, 180),
+        "maximum": ("Maximum seconds", 180, 1, 180),
+        "target": ("Target seconds", 30, 3, 180),
+        "hook": ("Hook seconds", 3, 1, 10),
+        "context": ("Context seconds", 14, 1, 90),
+        "payoff": ("Payoff seconds", 7, 1, 60),
+        "preview_payoff": ("Allow payoff preview", False),
+        "repeat": ("Extra plays allowed", 0, 0, 5),
+        "transition": ("Transition", "cut", ["cut","fade"]),
+        "reject": ("Allow AI rejection", False),
+        "auto_assets": ("Match eligible assets", False),
+        "footage_categories": ("Footage categories", "", "notes"),
+        "segment_accent": ("Segment accent limit", 0, 0, 100),
+        "music_mode": ("Music timing", "continuous", ["continuous","context","payoff","hook","off"]),
+    },
+    "Emphasis": {
+        "grouping": ("Speech units", "phrase", ["phrase","sentence","static","word"]),
+        "max_words": ("Words per caption", 8, 1, 30),
+        "animation": ("Animation", "none", ["none","fade","pop"]),
+        "intensity": ("Animation strength", 20, 1, 60),
+        "box": ("Caption background", False),
+        "semantic": ("Color keywords", False),
+        "evidence": ("Use analysis emphasis", True),
+        "palette": ("Categories (name=#hex)", "important=#FFE361 positive=#57ED91 negative=#FF5656", "notes"),
+        "highlights": ("Highlighted words", 2, 0, 10),
+        "active": ("Follow timed words", False),
+        "active_color": ("Active word", "#79E8FF"),
+    },
+    "Commentary": {
+        "editorial": ("Commentary", "off", ["off","manual","mixed","AI"]),
+        "comment_tone": ("Tone and instructions", "", "notes"),
+        "purposes": ("Purposes (comma separated)", "hook,context,transition,reaction,payoff", "notes"),
+        "frequency": ("Maximum cards", 3, 0, 20),
+        "characters": ("Characters per card", 60, 1, 160),
+        "shortest": ("Minimum tenths", 5, 1, 50),
+        "longest": ("Maximum tenths", 50, 5, 150),
+        "card_font": ("Font", "Noto Sans", CONTROLS["Captions"]["font"][2]),
+        "card_size": ("Size", 64, 28, 120),
+        "card_y": ("Vertical position", 28, 15, 72),
+        "card_color": ("Color", "#FFE361"),
+        "card_animation": ("Animation", "fade", ["none","fade","pop"]),
+        "collision": ("Collision rule", "separate", ["separate","pauses","hide speech"]),
+    },
+})
 FIELDS = {k: v for group in CONTROLS.values() for k, v in group.items()}
 DEFAULTS = {k: v[1] for k, v in FIELDS.items()}
 
@@ -85,6 +141,8 @@ def validate(settings):
         if isinstance(default, str):
             if default.startswith("#"):
                 require(re.fullmatch("#[0-9a-fA-F]{6}", value), f"Invalid {label}")
+            elif limits[0] == "notes":
+                require(len(value) <= 1500 and value.isprintable() or value == "", label)
             elif limits[0] == "text":
                 overlay_lines({}, value)
             elif isinstance(limits[0], list):
@@ -93,6 +151,10 @@ def validate(settings):
                 require(not value or re.fullmatch(r"[\w.-]+", value), f"Invalid {label} ID")
         elif limits:
             require(limits[0] <= value <= limits[1], f"{label} must be between {limits[0]} and {limits[1]}")
+    require(result["minimum"] <= result["maximum"] and result["shortest"] <= result["longest"],
+            "Check duration limits")
+    require(all(re.fullmatch(r"[\w-]+=#[0-9a-fA-F]{6}", pair) for pair in result["palette"].split()),
+            "Use space-separated name=#RRGGBB colors")
     return result
 
 
@@ -118,9 +180,16 @@ def library():
     return [load(p.stem) for p in sorted(DIRECTORY.glob("*.json"))]
 
 
+def advanced(settings):
+    return any(v != DEFAULTS[k] for k,v in settings.items() if k not in ORIGINAL)
+
+
 def revision(style):
     # Include the content so even hand-edited JSON cannot inherit an old style's rewards.
-    payload = json.dumps(style["settings"], sort_keys=True).encode()
+    settings = style["settings"]
+    if not advanced(settings):
+        settings = {k:v for k,v in settings.items() if k in ORIGINAL}
+    payload = json.dumps(settings, sort_keys=True).encode()
     return f"style/{style['name']}@v{style['version']}-{hashlib.sha256(payload).hexdigest()[:12]}"
 
 
@@ -157,6 +226,11 @@ def selected(name):
     return active
 
 
+def allowed_category(asset, settings):
+    allowed = {v.strip().casefold() for v in settings["footage_categories"].split(",") if v.strip()}
+    return not allowed or asset.get("category","").casefold() in allowed
+
+
 def treatment(s, rules, clip, presets, footage, split=None):
     """Use the planner's licensed assets and matched events, with a single versioned choice."""
     blocked = set(rules.get("prohibited_edits", []))
@@ -184,6 +258,7 @@ def treatment(s, rules, clip, presets, footage, split=None):
     if s["layout"] == "split":
         require(s["footage"] in footage, "Select available split footage allowed by this campaign and platform")
         result["footage"] = footage[s["footage"]]
+        require(allowed_category(result["footage"],s),"Footage category excluded by format")
     for kind in ("music", "sfx"):
         if s[kind]:
             key = f"{kind}/{s[kind]}"
