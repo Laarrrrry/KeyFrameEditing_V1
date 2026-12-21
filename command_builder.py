@@ -1,5 +1,10 @@
 """Interactive front end for main.py. Presets contain only its CLI arguments."""
+import getpass
+import glob
 import json
+import os
+import re
+import socket
 import shlex
 import sqlite3
 import subprocess
@@ -599,13 +604,278 @@ def inspect_data():
             print("Peaks", dict(Counter(c["peak_type"] for c in clips)))
 
 
-def inspect_assets():
+def ssh_target():
+    session = os.environ.get("SSH_CONNECTION", "").split()
+    address, port = session[2:] if len(session) == 4 else (socket.gethostname(), "22")
+    if ":" in address:
+        address = f"[{address}]"
+    host = ask("Linux SSH user@host or Mac SSH alias", f"{getpass.getuser()}@{address}")
+    if not host:
+        return
+    editing.require(re.fullmatch(r"(?:[\w.][\w.-]*@)?(?:[\w][\w.-]*|\[[\da-fA-F:]+\])", host),
+                    "Use user@hostname, user@IP or an SSH config alias")
+    port = ask("SSH port", port)
+    if port:
+        editing.require(port.isdecimal() and 1 <= int(port) <= 65535, "Invalid SSH port")
+        return shlex.join(["scp", "-P", port]), host
+
+
+def upload_command(target, source, destination):
+    scp, host = target
+    if source.startswith("~/"):
+        local = '"$HOME"/' + shlex.quote(source[2:])
+    else:
+        editing.require(source.startswith("/"), "Use an absolute Mac path or ~/folder/file")
+        local = shlex.quote(source)
+    return f"{scp} {local} {shlex.quote(f'{host}:{destination}')}"
+
+
+def retrieve():
+    choice = menu("Retrieve a generated clip", ["Browse output folder", "Choose from SQLite history"])
+    if not choice:
+        return
+    if choice == 2:
+        history_path = history(existing=True)
+        if not history_path:
+            return
+        with closing(learning.readonly(history_path)) as db:
+            videos = [Path(row["path"])/"video.mp4" for row in variants(db)]
+    else:
+        folder = path_prompt("Output directory", ROOT/"output")
+        if not folder:
+            return
+        editing.require(folder.is_dir(), "Choose an existing output directory")
+        videos = sorted(folder.rglob("video.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    clips = []
+    for video in videos:
+        config = video.with_name("editing_config.json")
+        if not video.is_file() or not config.is_file():
+            continue
+        cfg = json.loads(config.read_text())
+        if cfg.get("variant_id") == video.parent.name:
+            clips.append((video, f"{cfg['source_id']} · {cfg['platform']} · {cfg['preset']} · {video.parent.name}"))
+    editing.require(clips, "No completed videos found. Check the output directory or history.")
+    i = menu("Copy to Mac Downloads", [label for _, label in clips])
+    if not i:
+        return
+    video = clips[i-1][0]
+    target = ssh_target()
+    if target:
+        scp, host = target
+        dest = '"$HOME/Downloads"/' + shlex.quote(f"clip-{video.parent.name}.mp4")
+        remote = shlex.quote(f"{host}:{glob.escape(str(video))}")
+        print("Paste in Mac Terminal (existing downloads are protected)")
+        print(f'if [ -e {dest} ] || [ -L {dest} ]; then echo "File already exists"; else {scp} {remote} {dest}; fi')
+
+
+def write_manifest(root, previous, entries):
+    path = root/"assets.json"
+    editing.require(not path.is_symlink() and editing.manifest(root) == previous,
+                    "Manifest changed or is a symlink. Reopen the library.")
+    temp = root/f".assets-{uuid4().hex}.tmp"
+    try:
+        main.save(temp, entries)
+        temp.chmod(path.stat().st_mode & 0o777)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def remove_asset(root, current):
+    entries = editing.manifest(root)
+    options = [a for a in entries if current == root or (root/a["file"]).parent == current]
+    editing.require(options, "No registered assets here. Open the folder containing the file.")
+    i = menu("Remove asset", [f"{a['id']} · {a['file']}" for a in options])
+    if not i:
+        return
+    item = options[i-1]
+    path = root/item["file"]
+    editing.require(path.resolve().is_relative_to(root) and path.resolve() == path and not path.is_symlink()
+                    and path.name != "assets.json" and (not path.exists() or path.is_file()),
+                    "Unsafe file path. Check the manifest.")
+    remaining = [a for a in entries if a != item]
+    shared = any((root/a["file"]).resolve() == path.resolve() for a in remaining)
+    delete = path.exists() and not shared
+    print(json.dumps(item, indent=2))
+    reason = "shared file will stay" if shared else "file already missing"
+    action = f"Permanently delete {path} and its metadata" if delete else f"Remove metadata only ({reason})"
+    if menu(action, ["Confirm removal"], back="Cancel"):
+        write_manifest(root, entries, remaining)
+        if delete:
+            try:
+                path.unlink()
+            except OSError:
+                write_manifest(root, remaining, entries)
+                raise
+        print("Removed", item["id"])
+
+
+def label_asset(root, source, entries, suggested):
+    kinds = ["footage", "music", "sfx"]
+    i = menu("Asset type", kinds)
+    if not i:
+        return
+    kind = kinds[i-1]
+    while True:
+        key = ask("Unique asset ID", suggested)
+        if not key:
+            return
+        if re.fullmatch(r"[\w.-]+", key) and not any(a["id"] == key for a in entries):
+            break
+        print("Use a new ID containing letters, numbers, dots, hyphens or underscores.")
+    item = dict(id=key, kind=kind, file=str(source.relative_to(root)))
+    fields = ["category"]
+    if kind == "music":
+        fields += ["genre", "mood", "intensity", "bpm", "beat_seconds"]
+    if kind != "footage":
+        fields += ["volume", "events"]
+    fields += ["cost", "license", "campaigns", "platforms"]
+    hints = dict(cost="Cost per use", volume="Volume (0–0.3, above zero)", events="Event labels, comma separated",
+                 license="License or permission details", campaigns="Allowed campaign IDs, comma separated",
+                 platforms="Allowed platforms by number (1 TikTok, 2 Instagram Reels, 3 YouTube Shorts)",
+                 beat_seconds="Beat marker in seconds")
+    for field in fields:
+        if field == "campaigns":
+            print("Campaign IDs in this library", sorted({c for a in entries for c in a.get("campaigns", [])}))
+        while True:
+            value = ask(hints.get(field, field), {"volume":"0.1", "cost":"0"}.get(field, ""),
+                        optional=field not in ("cost", "volume", "campaigns", "platforms"))
+            if value is None:
+                return
+            if not value:
+                break
+            try:
+                if field in ("bpm", "beat_seconds", "volume", "cost"):
+                    value = float(value)
+                    editing.require(editing.number(value) and (field != "volume" or 0 < value <= .3),
+                                    "Enter a valid nonnegative number within range")
+                if field in ("events", "campaigns"):
+                    value = [s.strip() for s in value.split(",") if s.strip()]
+                    editing.require(value, "Enter at least one value")
+                if field == "platforms":
+                    numbers = value.replace(",", " ").split()
+                    editing.require(numbers and set(numbers) <= {"1","2","3"}, "Choose numbers 1 to 3")
+                    value = [p for j,p in enumerate(PLATFORMS, 1) if str(j) in numbers]
+                item[field] = value
+                break
+            except ValueError as error:
+                error_message(error)
+    permission = menu("Commercial usage authorized?", ["No / unknown (disabled)", "Yes"], 1)
+    if not permission:
+        return
+    item["commercial"] = permission == 2
+    if item["commercial"] and not item.get("license"):
+        item["license"] = ask("Commercial license or permission details")
+        if not item["license"]:
+            return
+    editing.validate_asset(root, item)
+    return item
+
+
+def add_asset(root, current, upload):
+    editing.require(not root.is_relative_to(ROOT), "Select a private library outside the repository")
+    entries = editing.manifest(root)
+    if upload:
+        raw = ask("Mac file path (e.g. ~/Downloads/My song.mp3)")
+        if not raw:
+            return
+        if raw[:1] in ("'", '"') and raw[-1:] == raw[:1]:
+            raw = raw[1:-1]
+        elif "\\ " in raw:
+            raw = raw.replace("\\ ", " ")
+        original = Path(raw)
+        editing.require(re.fullmatch(r"\.[A-Za-z0-9]+", original.suffix), "Include the media extension")
+        source = current/f".upload-{uuid4().hex}{original.suffix}"
+        target = ssh_target()
+        if not target:
+            return
+        print("Paste in a separate Mac Terminal. Wait for scp to finish successfully.")
+        print(upload_command(target, raw, source))
+        while menu("Transfer complete?", ["Verify and label upload"], back="Finish later"):
+            if source.is_file() and source.stat().st_size:
+                break
+            print("Upload not found yet. Check the Mac Terminal.")
+        else:
+            return
+    else:
+        registered = {(root/a["file"]).resolve() for a in entries}
+        files = sorted(p for p in current.iterdir() if p.is_file() and not p.is_symlink()
+                       and p.name != "assets.json" and p not in registered)
+        editing.require(files, "No unregistered files in this folder")
+        i = menu("Label existing file or finish upload", [p.name for p in files])
+        if not i:
+            return
+        original = source = files[i-1]
+    editing.require(not source.is_symlink() and source.resolve().is_relative_to(root), "Unsafe upload path")
+    suggested = "" if original.name.startswith(".upload-") else re.sub(r"[^\w.-]+", "_", original.stem)
+    item = label_asset(root, source, entries, suggested)
+    if not item:
+        return
+    dest = source.with_name(item["id"] + source.suffix) if source.name.startswith(".upload-") else source
+    editing.require(not any((root/a["file"]).resolve() == dest.resolve() for a in entries),
+                    "This path already has metadata. Choose a different ID.")
+    item["file"] = str(dest.relative_to(root))
+    print(json.dumps(item, indent=2, ensure_ascii=False))
+    if not menu("Add this entry to assets.json?", ["Confirm registration"], back="Finish later"):
+        return
+    if source != dest:
+        dest.hardlink_to(source)
+    try:
+        write_manifest(root, entries, [*entries, item])
+    except Exception:
+        if source != dest:
+            dest.unlink()
+        raise
+    if source != dest:
+        source.unlink()
+    print("Registered", dest)
+
+
+def manage_assets():
     folder = library()
-    if folder:
-        for a in editing.manifest(folder):
-            path = (folder/a["file"]).resolve()
-            print("OK" if path.is_relative_to(folder) and path.is_file() else "Missing or invalid file",
-                  json.dumps(a, ensure_ascii=False))
+    if not folder:
+        return
+    root = folder.resolve()
+    editing.require(root.is_dir(), f"Asset directory not found: {root}")
+    current = root
+    while True:
+        folders = sorted(p for p in current.iterdir() if not p.is_symlink() and p.is_dir())
+        choice = menu(f"Assets · {current}", ["Inspect manifest", "Create folder", "Remove empty folder",
+                                             *(f"Open {p.name}/" for p in folders),
+                                             "Upload asset here from Mac", "Label existing file / finish upload",
+                                             "Remove asset and metadata"])
+        try:
+            if not choice:
+                if current == root:
+                    return
+                current = current.parent
+            elif choice == 1:
+                for a in editing.manifest(root):
+                    path = (root/a["file"]).resolve()
+                    print("OK" if path.is_relative_to(root) and path.is_file() else "Missing or invalid file",
+                          json.dumps(a, ensure_ascii=False))
+            elif choice == 2:
+                name = ask("New folder name")
+                if name:
+                    editing.require(Path(name).name == name and name != "..", "Enter a single folder name")
+                    (current/name).mkdir()
+                    print("Folder created. Register media in", root/"assets.json")
+            elif choice == 3:
+                empty = [p for p in folders if not any(p.iterdir())]
+                if not empty:
+                    print("No empty folders here. Folders containing files are protected.")
+                    continue
+                i = menu("Empty folders", [p.name for p in empty])
+                if i and menu(f"Remove {empty[i-1]}?", ["Confirm removal"], back="Cancel"):
+                    empty[i-1].rmdir()
+            elif choice <= len(folders)+3:
+                current = folders[choice-4]
+            elif choice == len(folders)+6:
+                remove_asset(root, current)
+            else:
+                add_asset(root, current, upload=choice == len(folders)+4)
+        except main.ERRORS as error:
+            error_message(error)
 
 
 def presets(last=False):
@@ -651,7 +921,8 @@ def run():
     actions = {"Create edited clips": lambda: configure("edit"), "Train editing system": train,
                "Evaluate results (read-only status)": status, "Provide publication feedback": feedback,
                "Inspect training data": inspect_data, "Campaigns and presets": presets,
-               "Inspect external assets": inspect_assets, "Reuse previous session": lambda: presets(True)}
+               "Manage external assets": manage_assets, "Reuse previous session": lambda: presets(True),
+               "Retrieve generated video to Mac Downloads": retrieve}
     code = 0
     while True:
         try:

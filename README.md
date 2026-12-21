@@ -48,7 +48,24 @@ Desktop/
         └── sound_effects/     (or sfx/ if the manifest uses it)
 ```
 
-The default library is resolved from the editor's location. Use `--assets "/other/library"` to select another directory containing assets.json, or `--no-assets` to disable it. Without a default directory, ordinary jobs warn and continue without assets. A missing explicit library, required split, manifest, or eligible file fails validation. **Inspect external assets** shows metadata and missing files, including disabled placeholders.
+The default library is resolved from the editor's location. Use `--assets "/other/library"` to select another directory containing assets.json, or `--no-assets` to disable it. Without a default directory, ordinary jobs warn and continue without assets. A missing explicit library, required split, manifest, or eligible file fails validation.
+
+### Upload and label assets from a Mac
+
+Run the builder on Linux. Use a separate Terminal window **on the Mac** for the printed commands. The Mac needs modern OpenSSH scp with SFTP support and SSH access to the laptop. Confirm the suggested Linux username, host and port. When launched over SSH, the builder suggests the server address and port from that connection. Override them if the Mac connects another way.
+
+1. Choose **7 · Manage external assets**, select the private library and open or create your destination folder. The folder menu also supports inspection and confirmed removal of empty folders.
+2. Choose **Upload asset here from Mac**. Enter a Mac path such as `~/Downloads/Game play.mp4`. Paste the printed command into Mac Terminal. Wait for a successful transfer before selecting **Verify and label upload** on Linux.
+3. Choose footage, music or SFX. Give it a stable unique ID, category, cost, license details, permitted campaign IDs and platform numbers. For audio enter volume and optional event labels. Music also supports genre, mood, intensity, BPM and a beat marker. Unknown commercial permission leaves the entry disabled.
+4. Review and confirm. The builder checks the media with FFprobe, names the upload after the ID in the selected folder and adds the relative path and labels to assets.json. Existing registered files are protected. **Label existing file / finish upload** handles files already in the folder, including temporary `.upload-…` files left when you finish later. Check that the transfer completed before registering one.
+
+**Remove asset and metadata** lists all registered entries at the library root or just the current subfolder's entries inside a folder. Review the file and labels before confirming permanent removal. If another entry uses the same file, the file stays. For a missing file you can clean up its stale entry. Deleting files manually outside the builder does not update assets.json. Historical experiments and feedback remain unchanged. Avoid reusing deleted IDs for different media.
+
+### Retrieve an edited video
+
+Choose **9 · Retrieve generated video to Mac Downloads**. Browse an output directory or select an existing SQLite history, choose a completed variant and confirm the connection details. Paste the printed command into Mac Terminal. It copies the video to `~/Downloads/clip-<variant_id>.mp4` and skips existing downloads. If a transfer is interrupted, move the partial download aside before retrying.
+
+### Migrate a library
 
 For an old home-directory library, run this once from the repository root on a system with GNU cp and copy-on-write support. Skip it if the sibling already exists. This leaves the original intact and shares media blocks until either copy changes.
 

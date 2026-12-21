@@ -241,26 +241,30 @@ def assets(folder, rules, platform, split=None):
         kind = a["kind"]
         if (kind == "footage" and a["id"] != split) or not permitted(a, rules, platform):
             continue
-        path = (folder / a["file"]).resolve()
-        require(path.is_relative_to(folder.resolve()) and path.is_file(),
-                f"Missing or invalid asset {a['id']}: {path}")
-        metadata = probe(path)
-        if kind == "footage":
-            length = float(metadata["format"]["duration"])
-            require(number(length) and length > 0 and number(a["cost"]), "Invalid footage duration or cost")
-            require(any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"]
-                        for s in metadata["streams"]), "Split asset lacks video")
-            result.append(dict(a, path=str(path), duration=length))
-            continue
-        require(any(s["codec_type"] == "audio" for s in metadata["streams"]), "Asset lacks audio")
-        length = float(metadata["format"]["duration"])
-        require(number(length) and length > 0 and number(a["cost"]) and number(a["volume"]) and a["volume"] <= .3
-                and a["volume"] > 0, "Check asset cost, duration or gain")
-        require(isinstance(a.get("events", []), list), "Expected asset event list")
-        if "beat_seconds" in a:
-            require(number(a["beat_seconds"]) and a["beat_seconds"] < length, "Invalid beat marker")
-        result.append(dict(a, path=str(path), duration=length))
+        result.append(validate_asset(folder, a))
     return result
+
+
+def validate_asset(folder, a):
+    kind = a["kind"]
+    path = (folder / a["file"]).resolve()
+    require(path.is_relative_to(folder.resolve()) and path.is_file(),
+            f"Missing or invalid asset {a['id']}: {path}")
+    metadata = probe(path)
+    if kind == "footage":
+        length = float(metadata["format"]["duration"])
+        require(number(length) and length > 0 and number(a["cost"]), "Invalid footage duration or cost")
+        require(any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"]
+                    for s in metadata["streams"]), "Split asset lacks video")
+        return dict(a, path=str(path), duration=length)
+    require(any(s["codec_type"] == "audio" for s in metadata["streams"]), "Asset lacks audio")
+    length = float(metadata["format"]["duration"])
+    require(number(length) and length > 0 and number(a["cost"]) and number(a["volume"]) and a["volume"] <= .3
+            and a["volume"] > 0, "Check asset cost, duration or gain")
+    require(isinstance(a.get("events", []), list), "Expected asset event list")
+    if "beat_seconds" in a:
+        require(number(a["beat_seconds"]) and a["beat_seconds"] < length, "Invalid beat marker")
+    return dict(a, path=str(path), duration=length)
 
 
 def plan(clip, timed, rules, profile, overlays, library):

@@ -279,3 +279,70 @@ class Editor(unittest.TestCase):
         with patch("builtins.input", return_value="0"), patch("sys.stdout", new_callable=io.StringIO):
             self.assertFalse(builder.select(job, "campaign"))
         self.assertEqual(job["campaign"].name, "short clips.json")
+
+    def test_manage_asset_folders(self):
+        library = self.root/"assets"
+        library.mkdir()
+        main.save(library/"assets.json", [])
+        footage = library/"footage"
+        footage.mkdir()
+        video = footage/"video.mp4"
+        video.touch()
+        (library/"link").symlink_to(footage)
+        steps = ["1", "2", "..", "2", "../outside", "2", "new folder", "3", "1", "0", "0"]
+        with patch.object(builder, "library", return_value=library), patch("sys.stdout", new_callable=io.StringIO):
+            with patch("builtins.input", side_effect=steps):
+                builder.manage_assets()
+            self.assertTrue((library/"new folder").is_dir())
+            self.assertFalse((self.root/"outside").exists())
+            with patch("builtins.input", side_effect=["3", "1", "1", "3", "4", "2", "nested", "0", "0"]):
+                builder.manage_assets()
+        self.assertFalse((library/"new folder").exists())
+        self.assertTrue((footage/"nested").is_dir())
+        self.assertTrue(video.is_file())
+        self.assertEqual(editing.manifest(library), [])
+
+    def test_mac_transfer_commands(self):
+        target = ("scp -P 2222", "editor@laptop")
+        remote = self.root/"game play"/"my song.mp3"
+        command = builder.upload_command(target, "~/Downloads/Jay's song.mp3", remote)
+        self.assertEqual(shlex.split(command), ["scp", "-P", "2222", "$HOME/Downloads/Jay's song.mp3",
+                                                 f"editor@laptop:{remote}"])
+        folder = self.root/"exports with spaces"/"variant"
+        folder.mkdir(parents=True)
+        (folder/"video.mp4").touch()
+        main.save(folder/"editing_config.json", dict(variant_id="variant", source_id="clip",
+                                                     platform="tiktok", preset="color"))
+        with patch("builtins.input", side_effect=["1", str(self.root), "1", "editor@laptop", "2222"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as log:
+            builder.retrieve()
+        command = log.getvalue().splitlines()[-1]
+        self.assertIn("$HOME/Downloads", command)
+        self.assertIn("clip-variant.mp4", command)
+        self.assertIn(f"editor@laptop:{folder}/video.mp4", shlex.split(command))
+        subprocess.run(["sh", "-n", "-c", command], check=True)
+
+    def test_upload_label_remove(self):
+        folder = self.root/"Sound effects"
+        folder.mkdir()
+        main.save(self.root/"assets.json", [])
+        staged = folder/".upload-test.wav"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=duration=1", staged], check=True)
+        steps = ["~/Downloads/Big Hit.wav", "editor@laptop", "22", "1", "3", "", "impact", "0.15",
+                 "Applause, rise_db", "0", "fixture", "demo", "1 3", "2", "1"]
+        with patch("builtins.input", side_effect=steps), patch("sys.stdout", new_callable=io.StringIO), \
+                patch("command_builder.uuid4") as uid:
+            uid.return_value.hex = "test"
+            builder.add_asset(self.root, folder, True)
+        asset, = editing.manifest(self.root)
+        self.assertEqual(asset["file"], "Sound effects/Big_Hit.wav")
+        self.assertEqual(asset["events"], ["Applause", "rise_db"])
+        self.assertEqual(len(editing.assets(self.root, RULES, "tiktok")), 1)
+        self.assertFalse(staged.exists())
+        path = self.root/asset["file"]
+        main.save(self.root/"assets.json", [asset, dict(asset, id="other")])
+        for confirm, count in [("0", 2), ("1", 1), ("1", 0)]:
+            with patch("builtins.input", side_effect=["1", confirm]), patch("sys.stdout", new_callable=io.StringIO):
+                builder.remove_asset(self.root, folder)
+            self.assertEqual(len(editing.manifest(self.root)), count)
+            self.assertEqual(path.exists(), bool(count))
