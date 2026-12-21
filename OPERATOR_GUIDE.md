@@ -136,13 +136,21 @@ For a track named night.ogg in the music folder, an entry could look like this. 
 - BPM is optional descriptive metadata. `beat_seconds` is a timestamp inside the track, in seconds. Set it to a beat you want aligned to an event. Music loops and ducks under the source audio. Omit the marker if unsure.
 - Both audio kinds require a volume greater than 0 and at most 0.3. Preview the mix on a phone. The learner compares asset IDs. It does not classify songs or transfer performance to other songs based on their mood.
 - For `kind: sfx`, use a short file in sound_effects. The editor plays up to two seconds. Optional `"events": ["Applause", "rise_db"]` restricts either audio kind to matching event labels or metrics. Copy the exact spelling from the highlight. Without a restriction, timing uses the main peak.
-- Adding a track makes it a candidate. There is no direct force-music or force-effect flag. To compare a particular track, use a small library with that one enabled audio asset and inspect the resulting presets.
+- Adding a track makes it a candidate. To select a particular permitted track or sound effect, save a custom style in the visual editor. The built-in presets choose among eligible assets automatically.
 
 ### Split footage
 
-Copy the file into footage, register it as kind **footage**, and select its ID with `--split gameplay_01`. Use the exact file name and extension in the manifest. The top half fits the full highlight. The lower half center-crops the secondary video, starts at zero, loops if needed and stays muted. The split is fixed across the batch, including the baseline. Omit the flag for a single image. Check cropping and caption placement. Automatic secondary video selection and custom split ratios are unavailable.
+Copy the file into footage, register it as kind **footage**, and select its ID with `--split gameplay_01`. Use the exact file name and extension in the manifest. The top half fits the full highlight. The lower half center-crops the secondary video, starts at zero, loops if needed and stays muted. The split is fixed across the batch, including the baseline. Omit the flag for a single image. Check cropping and caption placement. Custom styles can store the footage ID, change the split ratio and swap panel order. Use the Framing controls for these settings.
 
 [[#Quick links|↑ Quick links]]
+
+## Visual styles
+
+From the menu choose **10 · Visual style editor**, or use **Review → 6** while building an edit or training command. Pick a preview session. On the Mac, paste the printed SSH tunnel command into a second terminal and leave it running. Open the complete private URL printed on Linux. See [studio instructions](README.md#visual-style-editor) for other startup options.
+
+- Choose a starting point and try Captions, Framing, Color, Peak effect, Audio and Branding. Scrub and compare at the same instant, then check the five-second sample with sound. Review how cropping affects faces and overlays. The example campaign includes a placeholder mention.
+- Save the style and enable it for editing and training. Exit the editor with Ctrl+C on Linux. **Review → 5** selects the saved style. For direct commands append `--style gaming_clean` to use that enabled name or `--style auto` to use the learner. Omit `--style` to keep using the original recipes.
+- Styles and revisions live under `$work/styles`. The learner compares whole revisions. A changed style gets a new history. Each rendered configuration retains its exact settings. Disabled styles stay available for adjustment in the editor.
 
 ## Render recipes
 
@@ -311,7 +319,7 @@ The database keeps one current snapshot per variant. A valid in-window reading t
 
 **Rendering creates choices. Feedback supplies evidence. Edit uses that evidence.** There is no separate model-training command.
 
-- `train --variants 5` helps compare alternatives visually. With multiple variants the planner includes baseline, then one preset from each available category before extras. The first eligible library entries can appear repeatedly. Five renders alone provide zero observations.
+- `train --variants 5` helps compare alternatives visually. With multiple built-in variants the planner includes baseline, then one preset from each available category before extras. The first eligible library entries can appear repeatedly. Five renders alone provide zero observations.
 - `train --variants 1` selects a random candidate for each rank, possibly baseline. This is useful for gathering data without hand-picking winners. Spread comparable clips across similar accounts and time slots. Track posting order and avoid assigning all promising clips to one style.
 - `edit` works from the first day. It reads the database each run, so a correction affects the next selection. Keep submitting results from edit as well as train. Publication and analytics collection remain manual. There are no manual or auto subcommands.
 

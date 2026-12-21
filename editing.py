@@ -61,17 +61,28 @@ def campaign(rules, platform, country):
     require(all(re.fullmatch(r"#[\w]+", tag) for tag in rules.get("required_hashtags", [])), "Bad hashtag")
     if rules.get("required_watermark"):
         require(rules.get("watermark"), "Provide watermark text")
-    lines = [*rules.get("required_mentions", []), *rules.get("required_text", [])]
-    if "watermark" in rules:
-        lines.append(rules["watermark"])
-    require(len(lines) <= 3 and all(isinstance(s, str) and 0 < len(s.strip()) <= 20
-            and s.isprintable() and not set(s) & set("{}\\") for s in lines), "Unsafe or oversized overlay")
     profile = dict(PROFILES[platform], width=rules.get("width", 1080), fps=30,
                    max_seconds=min(180, rules.get("maximum_duration_seconds", 180)))
     profile["min_seconds"] = max(profile["min_seconds"], rules.get("minimum_duration_seconds", 0))
     require(profile["max_seconds"] > 0 and profile["min_seconds"] <= profile["max_seconds"],
             "Invalid campaign duration range for this platform")
-    return profile, lines
+    return profile, overlay_lines(rules)
+
+
+def overlay_lines(rules, label=""):
+    lines = [*rules.get("required_mentions", []), *rules.get("required_text", [])]
+    if "watermark" in rules:
+        lines.append(rules["watermark"])
+    if label:
+        lines.append(label)
+    require(len(lines) <= 3 and all(isinstance(s, str) and 0 < len(s.strip()) <= 20
+            and s.isprintable() and not set(s) & set("{}\\") for s in lines),
+            "Use up to three safe overlay lines of 20 characters each, including campaign text")
+    return lines
+
+
+def contains(text, phrase):
+    return bool(re.search(r"(?<!\w)" + re.escape(phrase.casefold()) + r"(?!\w)", text.casefold()))
 
 
 def cues(path):
@@ -285,8 +296,6 @@ def plan(clip, timed, rules, profile, overlays, library):
         review.append("Confirm speech and transcript coverage against audio")
     spoken = " ".join(t for a,b,t in words if a >= start and b <= end)
     visible = " ".join([*(t for a,b,t in words), *overlays, *rules.get("required_hashtags", [])])
-    def contains(text, phrase):
-        return bool(re.search(r"(?<!\w)" + re.escape(phrase.casefold()) + r"(?!\w)", text.casefold()))
     require(not any(contains(visible, s) for s in banned), "Prohibited word")
     if words:
         require(all(contains(spoken, s) for s in phrases), "Required phrase missing from complete cues")

@@ -18,6 +18,8 @@ try:
     import main
     import editing
     import learning
+    import style_editor
+    import styles
 except ImportError as error:
     sys.exit(f"{error}. Activate the project environment and install requirements.txt")
 
@@ -255,12 +257,34 @@ def select(job, key, previous=None):
     elif key == "ranks":
         value = choose_ranks(editing.load_report(job["analysis"], job.get("analysis_json")), current)
     elif key == "variants":
-        value = ask("Variants per rank (1 random, 2+ compare edits)", current)
+        value = ask("Variants per rank (1 random, 2+ compare edits)", current or 1)
         if value:
             value = int(value)
             editing.require(value > 0, "Choose at least one variant")
     elif key == "db":
         value = history(existing=previous == "continue", new=previous == "new", current=current)
+    elif key == "style":
+        items = [s for s in styles.library() if s["enabled"]]
+        names = [None, "auto", *(s["name"] for s in items)]
+        labels = ["Built-in presets", "Auto · learn among enabled styles",
+                  *(f"{s['name']} · v{s['version']} · {s['settings']['layout']}" for s in items)]
+        if not items:
+            print("Save and enable styles in the style editor first.")
+            names, labels = names[:1], labels[:1]
+        i = menu("Visual style", labels, names.index(current)+1 if current in names else 1)
+        if not i:
+            return False
+        job["style"] = names[i-1]
+        if job["style"] != current:
+            if job["style"] and job.get("split"):
+                print("Custom styles control split footage. Cleared the separate split selection.")
+                job["split"] = None
+            if job["command"] == "train":
+                if not job["style"]:
+                    job["variants"] = 5
+                elif job["style"] != "auto" or current or job.get("variants") == 5:
+                    job["variants"] = None
+        return True
     elif key == "assets":
         i = menu("Music and sound effects are automatic when eligible",
                  ["Use sibling library", "Choose manifest directory", "Disable external assets"])
@@ -356,7 +380,7 @@ def modify(job):
     keys = ["analysis", "input", "campaign", "platform", "ranks"]
     if job["command"] == "train":
         keys.append("variants")
-    keys += ["db", "assets", "split", "output"]
+    keys += ["db", "assets", "split", "output", "style"]
     while True:
         advanced = ["target_country", "account", "seed", "save campaign copy"]
         if job["analysis"].suffix.lower() in (".html", ".htm"):
@@ -384,17 +408,29 @@ def review(job):
         print(f"\n{job['command'].upper()} · {PLATFORMS[job['platform']]} · {job['campaign'].name}")
         print(f"Report {job['analysis']}\nSource {job['input']}\nHistory {job['db']}")
         count = len(job["ranks"])
-        print(f"Ranks {job['ranks']} · {count * job.get('variants', 1)} exports · "
-              f"split {job.get('split') or 'off'} · audio {'off' if job.get('no_assets') else 'automatic'}")
+        variants = job.get("variants", 1)
+        exports = count * (variants or 1)
+        if variants is None and job.get("style") == "auto":
+            exports = f"up to {count*5}"
+        look = f"style {job['style']}" if job.get("style") else (
+            f"split {job.get('split') or 'off'} · audio {'off' if job.get('no_assets') else 'automatic'}")
+        print(f"Ranks {job['ranks']} · {exports} exports · {look}")
         print(shlex.join(command(args)))
-        i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only"], back="Cancel")
+        i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only",
+                            "Choose visual style", "Open style editor with these clips"], back="Cancel")
         if not i:
             return
         try:
             if i == 2:
                 modify(job)
                 continue
+            if i == 5:
+                select(job, "style")
+                continue
             parsed = main.argument_parser().parse_args(args)
+            if i == 6:
+                style_editor.serve(parsed)
+                continue
             experiments, _ = main.prepare(parsed)
             if i == 1 and job.get("seed") is None:
                 args.extend(["--seed", str(parsed.seed)])
@@ -421,13 +457,14 @@ def review(job):
             error_message(error)
 
 
-def configure(mode, training=None):
+def configure(mode, training=None, preview=False):
     job = dict(command=mode, output=ROOT/"output", ranks=[1])
     keys = ["analysis", "input", "campaign", "platform", "ranks"]
     if mode == "train":
         job["variants"] = 5
         keys.append("variants")
-    keys.append("db")
+    if not preview:
+        keys.append("db")
     last = LOCAL/f"last-{mode}.args"
     try:
         previous = load_preset(last) if last.exists() else {}
@@ -451,7 +488,21 @@ def configure(mode, training=None):
                     step -= 1
         except main.ERRORS as error:
             error_message(error)
+    if preview:
+        job["db"] = HISTORY
+        return style_editor.serve(main.argument_parser().parse_args(arguments(job)))
     return review(job)
+
+
+def visual_styles():
+    paths = sorted(LOCAL.glob("*.args"), key=lambda p: p.stat().st_mtime, reverse=True)
+    i = menu("Style editor · choose preview material",
+             [*(f"Session · {p.stem}" for p in paths), "Select a report and ranks", "Motion sample"], 1)
+    if i == len(paths)+1:
+        configure("edit", preview=True)
+    elif i:
+        path = paths[i-1] if i <= len(paths) else None
+        style_editor.serve(style_editor.session(path), sample=path is None)
 
 
 def execute(args):
@@ -922,7 +973,7 @@ def run():
                "Evaluate results (read-only status)": status, "Provide publication feedback": feedback,
                "Inspect training data": inspect_data, "Campaigns and presets": presets,
                "Manage external assets": manage_assets, "Reuse previous session": lambda: presets(True),
-               "Retrieve generated video to Mac Downloads": retrieve}
+               "Retrieve generated video to Mac Downloads": retrieve, "Visual style editor": visual_styles}
     code = 0
     while True:
         try:

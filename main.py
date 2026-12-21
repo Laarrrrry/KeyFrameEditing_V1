@@ -18,6 +18,7 @@ from tqdm import tqdm
 import editing
 import learning
 import media
+import styles
 
 
 def progress(label, total, position=0):
@@ -72,24 +73,47 @@ def prepare(args):
         return plan_batch(args, db, folder, analysis)
 
 
-def plan_batch(args, db, folder, analysis):
-    rules = json.loads(args.campaign.read_text())
-    profile, overlays = editing.campaign(rules, args.platform, args.target_country)
-    video, stream, report, clips, transcript, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
+def asset_library(args, rules, style_ids=None):
     assets = args.assets
     if not assets and not args.no_assets:
         if editing.DEFAULT_ASSETS.exists() or args.split:
             assets = editing.DEFAULT_ASSETS
         else:
             print(f"No library at {editing.DEFAULT_ASSETS}. Use --assets DIR or --no-assets", file=sys.stderr)
-    library = editing.assets(assets, rules, args.platform, args.split)
-    footage = next((a for a in library if a["kind"] == "footage"), None)
+    if style_ids is None:
+        library = editing.assets(assets, rules, args.platform, args.split)
+    else:
+        library = []
+        for asset in editing.manifest(assets) if assets else []:
+            if asset["id"] not in style_ids and "*" not in style_ids:
+                continue
+            if editing.permitted(asset, rules, args.platform):
+                try:
+                    library.append(editing.validate_asset(assets, asset))
+                except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                    print(f"Skipping {asset['id']}: {error}", file=sys.stderr)
+    videos = {a["id"]: a for a in library if a["kind"] == "footage"}
     if args.split is not None:
-        editing.require(footage, "Split footage unavailable. Check --assets, ID, license and campaign permissions")
-        library.remove(footage)
+        editing.require(args.split in videos, "Split footage unavailable. Check --assets, ID, license and campaign permissions")
+    return [a for a in library if a["kind"] != "footage"], videos
+
+
+def video_encoder():
     encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], text=True)
     encoder = "libx264" if "libx264" in encoders else "libopenh264"
     editing.require(encoder in encoders, "FFmpeg needs libx264 or libopenh264")
+    return encoder
+
+
+def plan_batch(args, db, folder, analysis):
+    rules = json.loads(args.campaign.read_text())
+    profile, overlays = editing.campaign(rules, args.platform, args.target_country)
+    video, stream, report, clips, transcript, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
+    items = styles.selected(args.style) if args.style is not None else []
+    ids = {s["settings"][k] for s in items for k in ("footage", "music", "sfx")}
+    library, videos = asset_library(args, rules, ids if items else None)
+    footage = videos.get(args.split)
+    encoder = video_encoder()
     version = subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines()[0]
     print("Selecting presets", file=sys.stderr)
     jobs = []
@@ -100,13 +124,20 @@ def plan_batch(args, db, folder, analysis):
         if footage or stream["width"]*16 == stream["height"]*9:
             presets.pop("blur", None)
         ctx = editing.context(report, clip, args.platform, args.target_country, args.account)
-        if footage:
+        if items:
+            presets = styles.candidates(items, rules, clip, presets, videos, args.split)
+        elif footage:
             ctx["split"] = footage["id"]
             review.append("Check secondary footage and split layout")
         seed = rng.randrange(2**31)
         if args.command == "train":
-            chosen = experiment_presets(presets, args.variants, seed)
+            count = args.variants
+            if count is None:
+                count = min(5, len(presets)) if items else 5
+            chosen = experiment_presets(presets, count, seed)
             policy, observations = "experiment", None
+        elif items and args.style != "auto":
+            chosen, policy, observations = list(presets), "fixed style", None
         else:
             name, policy, observations = learning.choose(db, rules, presets, ctx, seed)
             chosen = [name]
@@ -116,7 +147,7 @@ def plan_batch(args, db, folder, analysis):
                       campaign_id=rules["campaign_id"], features=ctx, start=clip["start"],
                       duration=round(clip["end"]-clip["start"], 6), profile=profile,
                       overlays=overlays, captions=bool(cues), layout="fit", seed=seed)
-        if footage:
+        if footage and not items:
             common.update(layout="split", footage=footage)
         variants = [dict(common, variant_id=uuid4().hex, preset=n) | presets[n] for n in chosen]
         details = dict(video=str(video), analysis=str(analysis), transcript=transcript,
@@ -127,8 +158,14 @@ def plan_batch(args, db, folder, analysis):
             details["analysis_json"] = str((args.analysis_json or analysis.with_suffix(".json")).resolve())
         experiments[experiment] = details
         for cfg in variants:
+            notes = review
+            if items:
+                cfg["captions"] = bool(cues) and cfg["style"]["settings"]["captions"]
+                notes = review + ["Check custom framing, caption placement and brand visibility"]
+                if cfg.get("footage"):
+                    notes.append("Check secondary footage and split layout")
             cfg["ffmpeg_args"] = media.command(video, cfg, encoder)
-            jobs.append((experiment, cfg, cues, review))
+            jobs.append((experiment, cfg, cues if cfg["captions"] else [], notes))
 
     return experiments, jobs
 
@@ -204,10 +241,11 @@ def argument_parser():
         assets.add_argument("--assets", type=path_arg, help="Override sibling KeyFrameEditing-private/assets")
         assets.add_argument("--no-assets", action="store_true", help="Disable the external library")
         cmd.add_argument("--split", metavar="ID", help="Play this imported footage ID below the highlight")
+        cmd.add_argument("--style", help="Enabled style name or auto for adaptive selection among enabled styles")
         cmd.add_argument("--output", type=path_arg, default=Path("output"))
         cmd.add_argument("--seed", type=int, default=secrets.randbits(32))
         if mode == "train":
-            cmd.add_argument("--variants", type=int, default=5)
+            cmd.add_argument("--variants", type=int, help="Default 5, capped at the number of compatible custom styles")
     sub.add_parser("feedback").add_argument("--input", type=path_arg, required=True)
     sub.add_parser("status")
     return parser

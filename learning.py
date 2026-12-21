@@ -45,7 +45,8 @@ def register(db, rules, cfg, folder):
                       FROM campaigns WHERE rules=?""",
                    (cfg["variant_id"], cfg["source_id"], cfg["platform"], cfg["target_country"],
                     cfg["preset"], snapshot(cfg["features"]),
-                    sum(cfg.get(k, {}).get("cost", 0) for k in ("asset", "footage")),
+                    sum(cfg.get(k, {}).get("cost", 0) for k in ("asset", "footage"))
+                    + sum(cfg[k]["asset"]["cost"] for k in ("music", "sfx") if k in cfg),
                     str(folder), snapshot(rules)))
 
 

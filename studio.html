@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Keyframe · Style studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="identity">
+    <svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
+      <path fill="#91f5ca" d="M2 4h6v24H2zM11 16 21 4h8L19 16l10 12h-8Z"/>
+      <path fill="#91f5ca" d="m23 16 4-5 4 5-4 5Z" opacity=".65"/>
+    </svg>
+    <strong>Keyframe</strong><span>Style studio</span>
+  </div>
+  <div class="working"><b id="title">New style</b><small id="status">Draft</small></div>
+  <div class="actions">
+    <button id="undo" aria-label="Undo" title="Undo (⌘Z)" disabled></button>
+    <button id="redo" aria-label="Redo" title="Redo (⇧⌘Z)" disabled></button>
+    <span class="rule"></span>
+    <button id="copy" class="secondary" title="Duplicate as a new style">Duplicate</button>
+    <button id="save" class="primary">Save style</button>
+  </div>
+</header>
+<main>
+  <aside class="library">
+    <div class="head"><h1>Styles</h1><button id="new" title="Create a new style" aria-label="New style"></button></div>
+    <div class="shelf">
+      <h3>Saved styles</h3>
+      <div id="saved"></div>
+      <h3>Starting points</h3>
+      <div id="templates"></div>
+    </div>
+    <div class="source">
+      <h3>Preview source</h3>
+      <select id="clip" aria-label="Preview rank"></select>
+      <p id="source"></p><p id="context"></p>
+    </div>
+  </aside>
+  <section class="viewer">
+    <div class="tools">
+      <div id="format"></div>
+      <div class="actions">
+        <button id="guides" aria-pressed="false" title="Toggle composition guides">Guides</button>
+        <button id="compare" aria-pressed="false">Compare</button>
+      </div>
+    </div>
+    <div id="stage">
+      <div class="screen" id="before" hidden>
+        <img alt="Comparison frame" id="reference">
+        <select id="against" aria-label="Comparison style"></select>
+      </div>
+      <div class="screen" id="after">
+        <img alt="Current style preview" id="frame" hidden>
+        <video controls playsinline hidden></video>
+        <span class="stamp" hidden>Current</span>
+      </div>
+      <div id="loading" role="status">Loading studio…</div>
+      <div id="error" role="alert" hidden></div>
+    </div>
+    <div class="transport">
+      <div class="ruler">
+        <input type="range" min="0" max="1" step="0.01" id="seek" aria-label="Preview time in seconds">
+        <button id="peak" title="Go to highlight peak" aria-label="Go to highlight peak"></button>
+      </div>
+      <div class="row">
+        <div class="time"><span id="time">00:00.00</span> / <span id="duration"></span></div>
+        <button id="play" class="secondary">Preview 5s</button>
+        <span id="live">Live frame</span>
+      </div>
+    </div>
+  </section>
+  <aside class="inspector">
+    <div class="head"><h2>Inspector</h2><button id="reset" title="Revert to the selected style">Reset</button></div>
+    <nav id="groups" aria-label="Inspector sections"></nav>
+    <div id="controls"></div>
+  </aside>
+</main>
+<dialog id="saveDialog">
+  <form id="saveForm">
+    <h2 id="saveHeading">Save style</h2>
+    <label for="name">Style name</label>
+    <input id="name" required pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,47}" maxlength="48" placeholder="gaming_clean" autocomplete="off">
+    <p id="nameHint">Letters, numbers, underscores and hyphens. Start with a letter or number.</p>
+    <label class="row">Enable for editing and training<input id="enabled" type="checkbox" role="switch"></label>
+    <p>Auto selection uses only enabled styles. Each new version starts its own feedback history.</p>
+    <p role="alert" id="saveError"></p>
+    <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" id="commit">Save style</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

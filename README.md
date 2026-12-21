@@ -28,6 +28,54 @@ Activate the environment and run `python command_builder.py`. Press Enter for a 
 
 Use **Provide publication feedback** to pick a registered clip and enter real measurements or import CSV/JSON. Review the reward preview before confirming a write. Generated feedback files stay in `.keyframe/`, including print-only drafts. **Evaluate results** runs read-only `status`. **Inspect training data** shows registered clips, missing exports, feedback, and report tags. The builder discovers local histories, campaigns in `campaigns/` or the private directory, and performance files in the private `reports/` directory. Custom paths also work.
 
+## Visual style editor
+
+Select **10 · Visual style editor** in `python command_builder.py`. Pick your last session, a saved preset, a report and one or more ranks, or the temporary motion sample. From an edit or train job, **Review → 6** opens the selected clips directly. The studio uses that job's source, campaign, platform and asset library. It never publishes, registers a training sample or writes into the output directory.
+
+You can also start it directly on the Linux laptop.
+
+```bash
+source .venv/bin/activate
+python style_editor.py                         # Last edit, or a motion sample on a fresh install
+python style_editor.py --session .keyframe/last-train.args
+python style_editor.py --demo --port 8766      # Use another port if 8765 is busy
+```
+
+Run one command at a time. The studio listens only on `127.0.0.1`. On Linux, open the full private URL printed in the terminal. **From your Mac**, keep the Linux session running and paste the printed SSH tunnel command into a second Mac Terminal. If you normally use an SSH alias such as `clipping`, you can instead use the following with the default port.
+
+```bash
+ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 clipping
+```
+
+Leave the tunnel open. A quiet terminal is normal. Open the full URL from the first terminal in the Mac browser, including the key after `#`. Keep that link private. The key changes each time you start the studio. Press Ctrl+C in the Linux terminal to return to the menu and in the tunnel terminal to close the connection.
+
+### Design, preview and approve
+
+1. Start with **Studio clean**, **Impact**, **Split focus**, **Editorial**, a saved style, or **+**. Each starting point is an editable draft. Choose a rank under **Preview source** if the session has several.
+2. Adjust the inspector. **Captions** controls available timed text. **Framing** crops and positions the source, controls padding, border and blur, or places a licensed gameplay panel above or below the main image. The final canvas stays 9:16. **Color** sets the grade. **Peak effect** sets the punch-in and color boost at the analyzer's peak. **Audio** lets you combine an eligible music bed and sound effect, adjust their levels relative to manifest volume, duck the bed under speech and fade out. **Branding** positions and sizes the campaign text and lets you add a short watermark within the combined three-line limit. The campaign’s required wording is preserved.
+3. Scrub the timeline or click the diamond to jump to the peak. **Guides** are a composition aid and never appear in exports. **Compare** shows another starting point or saved style at the same timestamp. **Preview 5s** renders a temporary H.264/AAC sample with FFmpeg. Near the end it backs up to fit the sample, or uses the whole clip if shorter. Playback needs an MP4-capable browser. Stills use the same filters at reduced display resolution. Check faces, text wrapping, brand visibility and audio before publishing. Linux font availability affects rendering.
+4. **Save style** with a short name such as `gaming_clean`. Turn on **Enable for editing and training** to make it selectable. Keep unfinished designs disabled. **Manage style** changes availability. **Duplicate** creates a separate design. Editing and saving a style increments its version. **Version history** loads earlier settings as a draft. Saving a restored draft creates a new revision. Undo and redo work within the current draft.
+5. Close the studio with Ctrl+C, then choose **Review → 5 · Choose visual style** on your edit or training job. Select a name, **Auto** or the original built-in presets. A saved job references the current enabled version by name. If you update a style, review the job again before running it.
+
+Private style files are created on first save in `../KeyFrameEditing-private/styles/<name>.json`. Each export includes a snapshot in editing_config.json. The existing feedback and status commands identify style choices by name, version and a settings fingerprint. Adjusting a design starts a separate reward history. Disabling and enabling an unchanged style preserves its history.
+
+### Direct style commands
+
+After enabling your styles, replace the paths and example terms with your own.
+
+```bash
+common=(--analysis "/path/to/highlights.html" --input "/path/to/extraction"
+        --campaign examples/campaign.json --platform youtube_shorts --ranks 3)
+
+python main.py --db editing.sqlite edit "${common[@]}" --style gaming_clean
+python main.py --db editing.sqlite train "${common[@]}" --style auto --variants 2
+python main.py --db editing.sqlite edit "${common[@]}" --style auto
+```
+
+- Omit `--style` for the original built-in presets. A named style fixes the complete treatment. `--style auto` uses the existing adaptive selection policy over enabled, compatible styles only. With little feedback selection is random. Rewards apply to the entire style.
+- Training with styles defaults to up to five compatible designs per rank. Use `--variants 1` for one randomized choice, or specify how many to compare. Requesting two requires two compatible designs. Explicit counts above the available number fail.
+- Source cues, campaign restrictions, split permissions, license declarations and audio event tags still apply. A style with unavailable media is excluded from auto selection. An invalid named style or empty eligible set stops the job. Styles store asset IDs. Use the same library on each run and change IDs if the underlying media changes. Split styles select their own footage. Omit `--split` unless it matches the style.
+
 ## Private library and migration
 
 Keep the two folders together under any parent directory.
@@ -41,6 +89,7 @@ Desktop/
 └── KeyFrameEditing-private/
     ├── campaign.json          (optional)
     ├── reports/               (optional)
+    ├── styles/                (created on first style save)
     └── assets/
         ├── assets.json
         ├── footage/
@@ -119,7 +168,7 @@ Append `--split gameplay_01` to train or edit. The selected footage stays fixed 
 
 ## Campaign and assets
 
-Required keys are campaign_id, allowed_platforms and eligible_countries. See the [example](examples/campaign.json) and the supported keys in [editing.py](editing.py). Unknown keys fail. The editor preserves the highlight interval and the full image, including embedded gameplay and facecam. Time in the export equals source time minus highlight start, subject to frame and caption rounding. Audio windows use the midpoint of their overlap. Other cues use the analyzer's peak or matched content peak.
+Required keys are campaign_id, allowed_platforms and eligible_countries. See the [example](examples/campaign.json) and the supported keys in [editing.py](editing.py). Unknown keys fail. The editor preserves the highlight interval. Built-in presets keep the full image. Custom fill, crop and zoom settings can cut off embedded gameplay or facecam. Time in the export equals source time minus highlight start, subject to frame and caption rounding. Audio windows use the midpoint of their overlap. Other cues use the analyzer's peak or matched content peak.
 
 - Set width to 1080 (default) or 720. Output is vertical 9:16, 30 fps H.264, yuv420p, AAC stereo at 48 kHz, fast-start MP4. FFprobe checks the actual streams, durations, dimensions, size and bitrate. The product caps clips at 180 s and requires at least 3 s for Reels. Shorter campaign limits apply. Text margins vary by platform and are conservative design choices. Check previews after app changes. See [YouTube Shorts](https://support.google.com/youtube/answer/12779649), [encoding](https://support.google.com/youtube/answer/1722171), [TikTok](https://developers.tiktok.com/docs/en/content-posting-api-media-requirements) and [Meta Reels](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api?entity=request-23987686-ab559ffb-8e2c-4b0a-b43a-5737b6d2f672).
 - required_mentions and required_text are lists. watermark is a text string. Up to three short lines combined. required_watermark needs watermark. required_hashtags go in publication metadata for manual posting. required_captions needs usable cues. required_spoken_phrases checks complete cues. prohibited_words checks overlapping cues and overlays. Speech rules with missing evidence, visibility, prohibited_topics, protect_creator_reputation, submission_requirements and manual_review require human checks. Review every flagged video before release. Verify source rights and embedded audio separately.
@@ -144,13 +193,13 @@ python main.py status
 
 ## Reuse and limits
 
-Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. Only split footage can be pinned by ID. There is no free-text editing prompt, manual category override, transition editor, forced music/SFX, automatic split selection or reference-video training. Tags come from the report. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
+Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. With built-in presets only split footage can be pinned by ID. A custom style can specify approved music and effects too. There is no free-text editing prompt, manual category override, transition editor, automatic split selection or reference-video training. Tags come from the report. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
 
 [FFmpeg and FFprobe](https://ffmpeg.org/legal.html) (LGPL 2.1+ or GPL depending on build), [libass](https://github.com/libass/libass) (ISC), [OpenH264](https://github.com/cisco/openh264/blob/master/LICENSE) (BSD-2-Clause) or [x264](https://code.videolan.org/videolan/x264) (GPL 2+ for the open-source build) handle media. The analyzer's rolling-caption logic uses [webvtt-py](https://github.com/glut23/webvtt-py) (MIT). [tqdm](https://github.com/tqdm/tqdm) (MPL 2.0 and MIT) handles progress. [MABWiser](https://github.com/fidelity/mabwiser) (Apache 2.0) and its [scikit-learn](https://github.com/scikit-learn/scikit-learn) dependency (BSD-3-Clause) handle learning. SQLite is public domain.
 
 [Clips AI](https://github.com/ClipsAI/clipsai) adds diarization for speaker crops. [Auto-Editor](https://github.com/WyattBlue/auto-editor) adds automatic cuts. Neither is needed for already ranked intervals. Smaller clipping apps informed the review only. MABWiser supports continuous returns and contextual policies. Binary Thompson sampling needs a different reward, and LinUCB requires tuning exploration to reward scale. Combinatorial optimization and a second online learner would add complexity before independent data exists.
 
 - shortcut: fit preserves the whole frame but can shrink gameplay, add tracking only with reliable subject evidence.
-- shortcut: one intervention per preset and manually supplied beats, expand after controlled trials justify combinations or beat analysis.
+- shortcut: one intervention per built-in preset, or a complete user-designed treatment per custom style. Beat markers are supplied manually.
 - shortcut: replay small campaign histories on selection, cache incremental state if profiling shows material cost.
 - shortcut: no publishing APIs, dashboards or semantic inference, revisit when manual publication or review limits throughput.
