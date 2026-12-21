@@ -37,7 +37,8 @@ def register(db, rules, cfg, folder):
         db.execute("""INSERT INTO variants SELECT ?, ?, id, ?, ?, ?, ?, ?, ?
                       FROM campaigns WHERE rules=?""",
                    (cfg["variant_id"], cfg["source_id"], cfg["platform"], cfg["target_country"],
-                    cfg["preset"], snapshot(cfg["features"]), cfg.get("asset", {}).get("cost", 0),
+                    cfg["preset"], snapshot(cfg["features"]),
+                    sum(cfg.get(k, {}).get("cost", 0) for k in ("asset", "footage")),
                     str(folder), snapshot(rules)))
 
 

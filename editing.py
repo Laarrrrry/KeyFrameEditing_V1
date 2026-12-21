@@ -22,7 +22,7 @@ FLAGS = {"allow_music", "allow_sound_effects", "required_watermark", "protect_cr
 NUMBERS = {"minimum_duration_seconds", "maximum_duration_seconds", "minimum_eligible_audience_percentage",
            "minimum_eligible_views", "payout_per_1000_eligible_views", "payout_cap",
            "production_cost", "render_cost", "width", "window_hours"}
-EDITS = {"music", "sfx", "accent", "gold", "color", "mono", "blur", "warm", "captions"}
+EDITS = {"split", "music", "sfx", "accent", "gold", "color", "mono", "blur", "warm", "captions"}
 
 
 def require(ok, reason):
@@ -45,7 +45,8 @@ def campaign(rules, platform, country):
         require(number(rules[k]), k)
     require(isinstance(rules["campaign_id"], str) and rules["campaign_id"].strip(), "Missing campaign ID")
     require(platform in rules["allowed_platforms"] and platform in PROFILES, "Platform not allowed")
-    require(re.fullmatch("[A-Z]{2}", country) and country in rules["eligible_countries"], "Ineligible target")
+    require(rules["eligible_countries"], "Specify eligible countries for payout calculations")
+    require(country == "ANY" or country in rules["eligible_countries"], "Ineligible target")
     require(all(re.fullmatch("[A-Z]{2}", c) for c in rules["eligible_countries"]), "Use two-letter countries")
     require(rules.get("minimum_eligible_audience_percentage", 0) <= 100, "Invalid audience threshold")
     require(set(rules.get("prohibited_edits", [])) <= EDITS, "Unknown prohibited edit")
@@ -128,7 +129,7 @@ def inputs(folder, analysis, ranks):
     return files[0], streams["video"], report, selected, transcript, timed
 
 
-def assets(folder, rules, platform):
+def assets(folder, rules, platform, split=None):
     if not folder:
         return []
     result, ids = [], set()
@@ -137,9 +138,11 @@ def assets(folder, rules, platform):
         require(re.fullmatch(r"[\w.-]+", key) and key not in ids, "Invalid or duplicate asset ID")
         ids.add(key)
         kind = a["kind"]
-        require(kind in ("sfx", "music"), "Unknown asset kind")
+        require(kind in ("sfx", "music", "footage"), "Unknown asset kind")
+        if kind == "footage" and (key != split or "split" in rules.get("prohibited_edits", [])):
+            continue
         flag = "allow_music" if kind == "music" else "allow_sound_effects"
-        if not rules.get(flag) or kind in rules.get("prohibited_edits", []):
+        if kind != "footage" and (not rules.get(flag) or kind in rules.get("prohibited_edits", [])):
             continue
         if key not in rules.get("allowed_asset_ids", ids):
             continue
@@ -151,6 +154,13 @@ def assets(folder, rules, platform):
         path = (folder / a["file"]).resolve()
         require(path.is_relative_to(folder.resolve()) and path.is_file(), "Invalid asset path")
         metadata = probe(path)
+        if kind == "footage":
+            length = float(metadata["format"]["duration"])
+            require(number(length) and length > 0 and number(a["cost"]), "Invalid footage duration or cost")
+            require(any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"]
+                        for s in metadata["streams"]), "Split asset lacks video")
+            result.append(dict(a, path=str(path), duration=length))
+            continue
         require(any(s["codec_type"] == "audio" for s in metadata["streams"]), "Asset lacks audio")
         length = float(metadata["format"]["duration"])
         require(number(length) and length > 0 and number(a["cost"]) and number(a["volume"]) and a["volume"] <= .3
@@ -233,7 +243,8 @@ def plan(clip, timed, rules, profile, overlays, library):
 
 def context(report, clip, platform, country, account):
     meta = report["metadata"]
-    features = dict(platform=platform, country=country, creator=meta.get("channel") or meta.get("uploader"),
+    features = dict(platform=platform, country=None if country == "ANY" else country,
+                    creator=meta.get("channel") or meta.get("uploader"),
                     account=account, duration_minutes=(clip["end"]-clip["start"])/60, bias=1,
                     peak=clip["peak_type"], score=clip.get("score"))
     for tag in clip.get("vibes", []):

@@ -55,8 +55,15 @@ def command(video, cfg, encoder):
     d = cfg["duration"]
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-stats_period", "0.5", "-progress", "pipe:1",
            "-protocol_whitelist", "file", "-ss", str(cfg["start"]), "-t", str(d), "-i", str(video)]
-    chain = f"[0:v:0]fps=30,format=yuv420p,scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,"
-    if cfg["layout"] == "blur":
+    split = cfg["layout"] == "split"
+    panel = h // 2 if split else h
+    chain = f"[0:v:0]fps=30,format=yuv420p,scale={w}:{panel}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,"
+    if split:
+        cmd += ["-stream_loop", "-1", "-protocol_whitelist", "file", "-i", cfg["footage"]["path"]]
+        chain += (f"pad={w}:{panel}:(ow-iw)/2:(oh-ih)/2:color=0x10121B[top];"
+                  f"[1:V:0]fps=30,format=yuv420p,scale={w}:{panel}:force_original_aspect_ratio=increase,"
+                  f"crop={w}:{panel},setsar=1[bottom];[top][bottom]vstack=shortest=1,")
+    elif cfg["layout"] == "blur":
         chain += (f"split[fg][bg];[bg]scale=180:320:force_original_aspect_ratio=increase,"
                   f"crop=180:320,gblur=sigma=14,eq=brightness=-0.18,scale={w}:{h},setsar=1[back];"
                   "[back][fg]overlay=(W-w)/2:(H-h)/2,")
@@ -77,7 +84,7 @@ def command(video, cfg, encoder):
         cmd += ["-protocol_whitelist", "file", "-i", asset["path"]]
         length = d if music else cfg["length"]
         chain += " [original];" if not music else ",asplit[original][key];"
-        chain += (f"[1:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=duration={length},"
+        chain += (f"[{2 if split else 1}:a:0]aresample=48000,aformat=channel_layouts=stereo,atrim=duration={length},"
                   f"asetpts=PTS-STARTPTS,volume={asset['volume']},afade=t=out:st={max(0,length-.12)}:d=0.12,")
         if music:
             chain += "anull[bed];[bed][key]sidechaincompress=threshold=.035:ratio=6:release=300"

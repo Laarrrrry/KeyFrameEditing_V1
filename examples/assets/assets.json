@@ -1,5 +1,10 @@
 [
   {
+    "id": "gameplay_01", "kind": "footage", "file": "footage/gameplay.mp4",
+    "license": "", "commercial": false, "platforms": ["youtube_shorts"],
+    "campaigns": ["demo"], "cost": 0
+  },
+  {
     "id": "bed_01", "kind": "music", "file": "music/bed.ogg",
     "genre": "ambient", "mood": "calm", "beat_seconds": 2.5, "volume": 0.1,
     "license": "", "commercial": false, "platforms": ["youtube_shorts"],

@@ -53,7 +53,11 @@ def batch(args, db):
     profile, overlays = editing.campaign(rules, args.platform, args.target_country)
     analysis = (args.analysis or args.input / "highlights.json").resolve()
     video, stream, report, clips, transcript, timed = editing.inputs(args.input.resolve(), analysis, args.ranks)
-    library = editing.assets(args.assets, rules, args.platform)
+    library = editing.assets(args.assets, rules, args.platform, args.split)
+    footage = next((a for a in library if a["kind"] == "footage"), None)
+    if args.split is not None:
+        editing.require(footage, "Split footage unavailable. Check --assets, ID, license and campaign permissions")
+        library.remove(footage)
     encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], text=True)
     encoder = "libx264" if "libx264" in encoders else "libopenh264"
     editing.require(encoder in encoders, "FFmpeg needs libx264 or libopenh264")
@@ -64,9 +68,12 @@ def batch(args, db):
     rng = random.Random(args.seed)
     for clip in clips:
         cues, review, presets = editing.plan(clip, timed, rules, profile, overlays, library)
-        if stream["width"]*16 == stream["height"]*9:
+        if footage or stream["width"]*16 == stream["height"]*9:
             presets.pop("blur", None)
         ctx = editing.context(report, clip, args.platform, args.target_country, args.account)
+        if footage:
+            ctx["split"] = footage["id"]
+            review.append("Check secondary footage and split layout")
         seed = rng.randrange(2**31)
         if args.command == "train":
             chosen = experiment_presets(presets, args.variants, seed)
@@ -80,6 +87,8 @@ def batch(args, db):
                       campaign_id=rules["campaign_id"], features=ctx, start=clip["start"],
                       duration=round(clip["end"]-clip["start"], 6), profile=profile,
                       overlays=overlays, captions=bool(cues), layout="fit", seed=seed)
+        if footage:
+            common.update(layout="split", footage=footage)
         variants = [dict(common, variant_id=uuid4().hex, preset=n) | presets[n] for n in chosen]
         details = dict(video=str(video), analysis=str(analysis), transcript=transcript,
                        highlight=clip, campaign=rules, ffmpeg=version, policy=policy,
@@ -146,9 +155,11 @@ def main():
         cmd.add_argument("--ranks", nargs="+", type=int, default=[1])
         cmd.add_argument("--campaign", required=True, type=Path)
         cmd.add_argument("--platform", choices=editing.PROFILES, required=True)
-        cmd.add_argument("--target-country", type=str.upper, required=True)
+        cmd.add_argument("--target-country", type=str.upper, default="ANY",
+                         help="Eligible country code or ANY for no preference (default). Payout rules still apply.")
         cmd.add_argument("--account")
         cmd.add_argument("--assets", type=Path)
+        cmd.add_argument("--split", metavar="ID", help="Play this imported footage ID below the highlight")
         cmd.add_argument("--output", type=Path, default=Path("output"))
         cmd.add_argument("--seed", type=int, default=secrets.randbits(32))
         if mode == "train":

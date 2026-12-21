@@ -78,6 +78,12 @@ class Editor(unittest.TestCase):
             self.record([dict(ROW,actual_payout=900),dict(ROW,variant_id="missing")])
         self.assertEqual(learning.status(self.db)[0]["mean_actual_net"],13.48)
 
+    def test_any_target_keeps_payout_rules(self):
+        editing.campaign(RULES, "tiktok", "ANY")
+        ctx = editing.context({"metadata": {}}, CLIP, "tiktok", "ANY", None)
+        self.assertNotIn("country", ctx)
+        self.assertEqual(learning.reward(dict(ROW, country_percentages={"FR":100}), RULES, 0)[-1], -.52)
+
     def test_constraints(self):
         with self.assertRaises(ValueError):
             editing.inputs(self.root/"missing", None, [1])
@@ -116,22 +122,30 @@ class Editor(unittest.TestCase):
         assets = json.loads((ROOT/"examples/assets/assets.json").read_text())
         for a in assets:
             a.update(commercial=True,license="test fixture",file="tone.wav",beat_seconds=.4)
+        assets[0].update(file="extra.mkv", cost=.2)
+        subprocess.run(ffmpeg+["color=red:size=160x90:duration=1","-c:v","ffv1",self.root/"extra.mkv"],check=True)
         (self.root/"assets.json").write_text(json.dumps(assets))
         with self.assertRaises(ValueError):
             editing.assets(self.root, RULES,"youtube_shorts")
         subprocess.run(ffmpeg+["sine=frequency=720:duration=1", self.root/"tone.wav"],check=True)
         (self.root/"campaign.json").write_text(json.dumps(dict(RULES,width=720,required_captions=True)))
         subprocess.run([sys.executable,ROOT/"main.py","--db", self.path, "train","--input",folder,
-             "--campaign","campaign.json","--platform","youtube_shorts","--target-country","GB",
-             "--assets",self.root],cwd=self.root,check=True,stdout=subprocess.PIPE)
+             "--campaign","campaign.json","--platform","youtube_shorts",
+             "--assets",self.root,"--split","gameplay_01"],cwd=self.root,check=True,stdout=subprocess.PIPE)
         self.assertEqual(original,media_path.read_bytes())
         configs = list(self.root.glob("output/*/*/editing_config.json"))
         self.assertEqual(len(configs),5)
+        self.assertEqual(json.loads(configs[0].read_text())["target_country"], "ANY")
         self.assertEqual({json.loads(p.read_text())["preset"] for p in configs},
                          {"baseline","music/bed_01","sfx/hit_01","accent/Applause","gold"})
         self.assertEqual(len({p.parent.name for p in configs}),5)
         for path in configs:
             out = path.with_name("video.mp4")
+            self.assertEqual(json.loads(path.read_text())["footage"]["id"], "gameplay_01")
+            pixel = subprocess.check_output(["ffmpeg","-v","error","-ss","2","-i",out,"-frames:v","1",
+                "-vf","crop=4:4:100:1100,format=rgb24","-f","rawvideo","-"])
+            self.assertGreater(pixel[0],200)
+            self.assertLess(pixel[1],40)
             self.assertTrue(media.validate(out,json.loads(path.read_text()))["checks"]["vertical"])
             subprocess.run(["ffmpeg","-v","error","-xerror","-i",out,"-af","asetpts=N/SR/TB",
                             "-f","null","-"],check=True)
