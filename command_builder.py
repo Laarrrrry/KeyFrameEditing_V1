@@ -1,0 +1,674 @@
+"""Interactive front end for main.py. Presets contain only its CLI arguments."""
+import json
+import shlex
+import sqlite3
+import subprocess
+import sys
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from uuid import uuid4
+
+try:
+    import main
+    import editing
+    import learning
+except ImportError as error:
+    sys.exit(f"{error}. Activate the project environment and install requirements.txt")
+
+ROOT = Path(__file__).resolve().parent
+PRIVATE = editing.DEFAULT_ASSETS.parent
+LOCAL = ROOT / ".keyframe"
+HISTORY = ROOT / "editing.sqlite"
+PLATFORMS = {"tiktok": "TikTok", "instagram_reels": "Instagram Reels", "youtube_shorts": "YouTube Shorts"}
+
+
+def menu(title, options, default=None, back="Back"):
+    print(f"\n{title}")
+    for i, label in enumerate(options, 1):
+        print(f"[{i}] {label}")
+    print(f"[0] {back}")
+    while True:
+        value = input(f"Selection [{default}] > " if default else "Selection > ").strip()
+        if not value and default:
+            return default
+        if value.isdecimal() and int(value) <= len(options):
+            return int(value)
+        print("Choose a listed number.")
+
+
+def ask(label, default="", optional=False):
+    hint = "optional, - clears" if optional else "required"
+    while True:
+        value = input(f"{label} ({hint}, /back) [{default}] > ").strip() or str(default)
+        if value == "/back":
+            return None
+        if optional and value == "-":
+            return ""
+        if value or optional:
+            return value
+
+
+def path_prompt(label, default=""):
+    value = ask(label, default)
+    if value is not None:
+        if value[:1] in ("'", '"') and value[-1:] == value[:1]:
+            value = value[1:-1]
+        return Path(value).expanduser().resolve()
+
+
+def pick_path(label, paths, default=None):
+    paths = list(dict.fromkeys(p for p in paths if p and p.exists()))
+    if default and default.exists() and default not in paths:
+        paths.insert(0, default)
+    i = menu(label, [*paths, "Enter custom path"], paths.index(default)+1 if default in paths else None)
+    if i:
+        return paths[i-1] if i <= len(paths) else path_prompt(label, default or "")
+
+
+def campaigns():
+    return [*sorted(PRIVATE.glob("*campaign*.json")), *sorted((PRIVATE/"campaigns").glob("*.json")),
+            *sorted((ROOT/"campaigns").glob("*.json")), ROOT/"examples/campaign.json",
+            *sorted((LOCAL/"campaigns").glob("*.json"))]
+
+
+def campaign_copy(path):
+    data = json.loads(path.read_text())
+    keys = ["minimum_duration_seconds", "maximum_duration_seconds", "width", "required_captions",
+            "allow_music", "allow_sound_effects", "prohibited_edits"]
+    print("Keep the campaign's actual terms. Changed rules use separate learning history.")
+    while True:
+        i = menu("Campaign copy", [*(f"{k} · {data.get(k, 'default')}" for k in keys), "Save new copy"])
+        if not i:
+            return
+        try:
+            if i > len(keys):
+                platforms = [p for p in data["allowed_platforms"] if p in PLATFORMS]
+                editing.require(platforms, "No supported platform")
+                for platform in platforms:
+                    editing.campaign(data, platform, "ANY")
+                name = ask("New campaign filename without extension")
+                if not name:
+                    continue
+                editing.require(Path(name).name == name, "Use a filename without directories")
+                dest = LOCAL/"campaigns"/f"{name}.json"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with dest.open("x") as stream:
+                    json.dump(data, stream, indent=2, allow_nan=False)
+                print(f"Saved {dest}")
+                return dest
+            key = keys[i-1]
+            if key in editing.FLAGS:
+                choice = menu(key, ["Yes", "No", "Campaign default"])
+                if choice in (1, 2):
+                    data[key] = choice == 1
+                elif choice == 3:
+                    data.pop(key, None)
+            elif key == "prohibited_edits":
+                blocked = set(data.get(key, []))
+                effects = sorted(editing.EDITS)
+                j = menu("Toggle a restriction", [f"{e} · {'blocked' if e in blocked else 'allowed'}" for e in effects])
+                if j:
+                    data[key] = sorted(blocked ^ {effects[j-1]})
+            else:
+                value = ask(key, data.get(key, ""), optional=True)
+                if value == "":
+                    data.pop(key, None)
+                elif value:
+                    data[key] = int(value) if key == "width" else float(value)
+        except main.ERRORS as error:
+            error_message(error)
+
+
+def histories():
+    return sorted({p for root in (ROOT, PRIVATE, ROOT/"output", PRIVATE/"history")
+                   for ext in ("*.sqlite", "*.sqlite3", "*.db") for p in root.glob(ext)}
+                  | set((ROOT/"output").glob("*/*.sqlite")))
+
+
+def history(existing=False, new=False, current=None):
+    if not new:
+        paths = histories()
+        default = current or HISTORY
+        if not existing:
+            i = menu("Editing history", [f"Use {default}", "Choose existing history", "Start new history"], 1)
+            if i == 3:
+                return history(new=True)
+            if i != 2:
+                return default if i else None
+        path = pick_path("Existing SQLite history", paths, default)
+        if path:
+            with closing(learning.readonly(path)) as db:
+                learning.status(db)
+        return path
+    path = path_prompt("New SQLite history", HISTORY if not HISTORY.exists() else "")
+    editing.require(not path or not path.exists(), "File exists. Continue that history or choose a new filename")
+    return path
+
+
+def reports(directory):
+    editing.require(directory.is_dir(), f"Directory not found: {directory}")
+    matches = []
+    for path in sorted(directory.iterdir()):
+        if path.is_file() and path.suffix.lower() in (".html", ".htm"):
+            try:
+                editing.review_data(path)
+                matches.append(path)
+            except (ValueError, OSError) as error:
+                print(error)
+    return matches
+
+
+def select_report(previous=None):
+    while True:
+        i = menu("Keyframe analysis report", ["Enter HTML or JSON file path", "Browse a directory for HTML",
+                                            *([f"Reuse {previous}"] if previous else [])])
+        if not i:
+            return
+        if i == 2:
+            folder = path_prompt("Directory", PRIVATE/"reports" if (PRIVATE/"reports").is_dir() else Path.cwd())
+            if not folder:
+                continue
+            path = pick_path("HTML reviews", reports(folder))
+        else:
+            path = previous if i == 3 else path_prompt("Analysis file")
+        if not path:
+            continue
+        companion = None
+        try:
+            report = editing.load_report(path)
+        except (ValueError, OSError) as error:
+            if path.suffix.lower() not in (".html", ".htm"):
+                raise
+            editing.review_data(path)
+            print(error)
+            companion = path_prompt("Matching full analysis JSON (peak data)")
+            if not companion:
+                continue
+            report = editing.load_report(path, companion)
+        return dict(analysis=path, analysis_json=companion, input=editing.extraction(path)), report
+
+
+def choose_ranks(report, current):
+    clips = report["highlights"]
+    print(f"{len(clips)} highlights for {report['video_id']}. Enter one or more ranks separated by spaces.")
+    for c in clips[:10]:
+        print(f"[{c['rank']}] {c['end']-c['start']:.2f}s  {c['peak_type']}  {' '.join(c.get('vibes', []))}")
+    value = ask("Ranks", " ".join(map(str, current)))
+    if value:
+        ranks = list(map(int, value.replace(",", " ").split()))
+        editing.require(ranks and len(set(ranks)) == len(ranks) and set(ranks) <= {c["rank"] for c in clips},
+                        "Choose distinct ranks from this report")
+        return ranks
+
+
+def library(current=None):
+    folders = [editing.DEFAULT_ASSETS, *sorted(PRIVATE.glob("*/assets.json"))]
+    paths = [p.parent if p.name == "assets.json" else p for p in folders]
+    return pick_path("Asset directory", [*paths, ROOT/"examples/assets"], current or editing.DEFAULT_ASSETS)
+
+
+def rules(job):
+    return json.loads(job["campaign"].read_text())
+
+
+def select(job, key, previous=None):
+    """Change one setting. Return False on Back, leaving the draft intact."""
+    current = job.get(key)
+    if key == "analysis":
+        selected = select_report(current or previous)
+        if not selected:
+            return False
+        fields, _ = selected
+        if not fields["input"] and job.get("input"):
+            fields["input"] = job["input"]
+        job.update(fields)
+        return True
+    if key == "input":
+        folder = job["analysis"].parent
+        candidates = [p.parent for p in (folder/"extraction.json", *sorted(folder.glob("*/extraction.json")))
+                      if p.is_file()]
+        value = pick_path("Matching extraction directory", candidates, current or previous)
+        editing.require(not value or (value/"extraction.json").is_file(), "Choose the folder containing extraction.json")
+    elif key == "campaign":
+        paths = campaigns()
+        value = pick_path("Campaign JSON", paths, current or paths[0])
+        if value:
+            data = json.loads(value.read_text())
+            editing.require(isinstance(data, dict) and isinstance(data.get("allowed_platforms"), list)
+                            and any(p in PLATFORMS for p in data["allowed_platforms"]), "No supported platforms")
+    elif key == "save campaign copy":
+        value = campaign_copy(job["campaign"])
+        key = "campaign"
+    elif key in ("platform", "target_country"):
+        data = rules(job)
+        choices = ([p for p in data["allowed_platforms"] if p in PLATFORMS] if key == "platform"
+                   else ["ANY", *data["eligible_countries"]])
+        i = menu(key.replace("_", " ").title(), [PLATFORMS.get(p, p) for p in choices],
+                 choices.index(current)+1 if current in choices else 1)
+        value = choices[i-1] if i else None
+    elif key == "ranks":
+        value = choose_ranks(editing.load_report(job["analysis"], job.get("analysis_json")), current)
+    elif key == "variants":
+        value = ask("Variants per rank (1 random, 2+ compare edits)", current)
+        if value:
+            value = int(value)
+            editing.require(value > 0, "Choose at least one variant")
+    elif key == "db":
+        value = history(existing=previous == "continue", new=previous == "new", current=current)
+    elif key == "assets":
+        i = menu("Music and sound effects are automatic when eligible",
+                 ["Use sibling library", "Choose manifest directory", "Disable external assets"])
+        if not i:
+            return False
+        value = library(current) if i == 2 else None
+        if i == 2 and not value:
+            return False
+        job.update(assets=value, no_assets=i == 3, split=None)
+        return True
+    elif key == "split":
+        editing.require(not job.get("no_assets"), "Enable an asset library first")
+        folder = job.get("assets") or editing.DEFAULT_ASSETS
+        data = rules(job)
+        videos = [a for a in editing.manifest(folder) if a["kind"] == "footage"
+                  and editing.permitted(a, data, job["platform"]) and (folder/a["file"]).is_file()]
+        ids = [None, *(a["id"] for a in videos)]
+        i = menu("Split footage", ["None", *(f"{a['id']} · {a['file']} · {a['license']}" for a in videos)],
+                 ids.index(current)+1 if current in ids else 1)
+        if not i:
+            return False
+        job["split"] = ids[i-1]
+        return True
+    elif key == "output":
+        value = path_prompt("Output directory", current)
+    elif key == "analysis_json":
+        value = path_prompt("Matching analysis JSON", current or job["analysis"].with_suffix(".json"))
+    else:
+        value = ask("Random seed for repeatable choices" if key == "seed" else "Publishing account",
+                    "" if current is None else current, optional=True)
+        if value is not None:
+            job[key] = int(value) if value and key == "seed" else value or None
+            return True
+    if value is None:
+        return False
+    job[key] = value
+    return True
+
+
+def arguments(job):
+    args = ["--db", str(job["db"]), job["command"]]
+    for key, value in job.items():
+        if key in ("db", "command") or value is None or value is False:
+            continue
+        flag = "--" + key.replace("_", "-")
+        if value is True:
+            args.append(flag)
+        elif key == "ranks":
+            args.extend([flag, *map(str, value)])
+        else:
+            args.append(f"{flag}={value}")
+    return args
+
+
+def command(args):
+    return [sys.executable, str(ROOT/"main.py"), *args]
+
+
+def save_preset(job, last=False):
+    LOCAL.mkdir(mode=0o700, exist_ok=True)
+    if last:
+        name = "last-" + job["command"]
+    else:
+        name = ask("Preset name")
+        if not name:
+            return
+        editing.require(Path(name).name == name and not name.startswith(("last-", ".")), "Use a simple preset name")
+    path = LOCAL / (name + ".args")
+    if not last and path.exists() and menu(f"Replace {path.name}?", ["Replace"], back="Cancel") != 1:
+        return
+    temp = LOCAL / (uuid4().hex + ".tmp")
+    temp.write_text(shlex.join(arguments(job)) + "\n")
+    temp.replace(path)
+    if not last:
+        print(f"Saved {path}")
+
+
+def load_preset(path):
+    args = shlex.split(path.read_text())
+    job = vars(main.argument_parser().parse_args(args))
+    editing.require(job["command"] in ("edit", "train") and job["analysis"], "Expected an edit or train preset")
+    job["input"] = job["input"] or editing.extraction(job["analysis"])
+    if not any(arg.startswith("--seed") for arg in args):
+        job["seed"] = None
+    return job
+
+
+def error_message(error):
+    print(f"Missing field {error}" if isinstance(error, KeyError) else f"Check settings → {error}")
+
+
+def modify(job):
+    keys = ["analysis", "input", "campaign", "platform", "ranks"]
+    if job["command"] == "train":
+        keys.append("variants")
+    keys += ["db", "assets", "split", "output"]
+    while True:
+        advanced = ["target_country", "account", "seed", "save campaign copy"]
+        if job["analysis"].suffix.lower() in (".html", ".htm"):
+            advanced.append("analysis_json")
+        i = menu("Modify settings", [*(f"{k.replace('_',' ')} · {job.get(k) or 'default'}" for k in keys),
+                                     "Advanced"], back="Review")
+        if not i:
+            return
+        try:
+            if i > len(keys):
+                j = menu("Advanced", advanced)
+                if not j:
+                    continue
+                key = advanced[j-1]
+            else:
+                key = keys[i-1]
+            select(job, key)
+        except main.ERRORS as error:
+            error_message(error)
+
+
+def review(job):
+    while True:
+        args = arguments(job)
+        print(f"\n{job['command'].upper()} · {PLATFORMS[job['platform']]} · {job['campaign'].name}")
+        print(f"Report {job['analysis']}\nSource {job['input']}\nHistory {job['db']}")
+        count = len(job["ranks"])
+        print(f"Ranks {job['ranks']} · {count * job.get('variants', 1)} exports · "
+              f"split {job.get('split') or 'off'} · audio {'off' if job.get('no_assets') else 'automatic'}")
+        print(shlex.join(command(args)))
+        i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only"], back="Cancel")
+        if not i:
+            return
+        try:
+            if i == 2:
+                modify(job)
+                continue
+            parsed = main.argument_parser().parse_args(args)
+            experiments, _ = main.prepare(parsed)
+            if i == 1 and job.get("seed") is None:
+                args.extend(["--seed", str(parsed.seed)])
+                print(shlex.join(command(args)))
+            for details in experiments.values():
+                c = details["highlight"]
+                print(f"Rank {c['rank']} · {c['end']-c['start']:.2f}s · {c['peak_type']} · "
+                      f"{' '.join(c.get('vibes', []))} · {details['policy']} · "
+                      f"{len(details['candidates'])} eligible presets")
+                if i == 1:
+                    print("Planned edits", ", ".join(details["variants"].values()))
+            if i == 3:
+                save_preset(job)
+                continue
+            if i == 1 and not menu("Append new variants to history?" if job["db"].exists()
+                                   else f"Create history {job['db']}?", ["Run"], back="Cancel"):
+                continue
+            save_preset(job, last=True)
+            if i == 4:
+                print(shlex.join(command(args)))
+                return
+            return execute(args)
+        except main.ERRORS as error:
+            error_message(error)
+
+
+def configure(mode, training=None):
+    job = dict(command=mode, output=ROOT/"output", ranks=[1])
+    keys = ["analysis", "input", "campaign", "platform", "ranks"]
+    if mode == "train":
+        job["variants"] = 5
+        keys.append("variants")
+    keys.append("db")
+    last = LOCAL/f"last-{mode}.args"
+    try:
+        previous = load_preset(last) if last.exists() else {}
+    except main.ERRORS + (SystemExit,) as error:
+        error_message(error)
+        previous = {}
+    step = 0
+    while step < len(keys):
+        key = keys[step]
+        if key == "input" and editing.extraction(job["analysis"]):
+            step += 1
+            continue
+        try:
+            if select(job, key, training if key == "db" else previous.get(key)):
+                step += 1
+            elif not step:
+                return
+            else:
+                step -= 1
+                if step == 1 and editing.extraction(job["analysis"]):
+                    step -= 1
+        except main.ERRORS as error:
+            error_message(error)
+    return review(job)
+
+
+def execute(args):
+    result = subprocess.run(command(args))
+    if result.returncode:
+        print(f"Command exited with {result.returncode}", file=sys.stderr)
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+
+
+def status():
+    path = history(existing=True)
+    if path:
+        args = ["--db", str(path), "status"]
+        print(shlex.join(command(args)))
+        if menu("Read-only results by campaign, platform and preset", ["Show metrics"], 1):
+            return execute(args)
+
+
+def variants(db):
+    return db.execute("""SELECT v.variant_id, v.source_id, v.platform, v.preset, v.path,
+                         f.data, f.mature, f.net FROM variants v LEFT JOIN feedback f USING(variant_id)
+                         ORDER BY v.rowid DESC""").fetchall()
+
+
+def describe(row):
+    missing = "" if (Path(row["path"])/"video.mp4").is_file() else " · video missing"
+    return (f"{row['source_id']} · {row['platform']} · {row['preset']} · {row['variant_id']}"
+            f"{' · feedback recorded' if row['data'] else ''}{missing}")
+
+
+def feedback_form(db, preview):
+    rows = variants(db)
+    editing.require(rows, "No registered clips in this history")
+    i = menu("Published clip", [describe(row) for row in rows])
+    if not i:
+        return
+    row = rows[i-1]
+    print(Path(row["path"])/"video.mp4")
+    data = json.loads(row["data"]) if row["data"] else {"variant_id": row["variant_id"]}
+    required = ["video_id", "published_at", "measured_at"]
+    optional = ["actual_payout", "views", "eligible_views", "eligible_audience_percentage", "approval",
+                "country_percentages", "estimated_payout", "production_cost", "render_cost", "asset_cost",
+                "account", "unique_viewers", "likes", "comments", "shares", "saves", "average_watch_seconds",
+                "completion_rate", "rewatch_rate", "rejection_reason"]
+    print("Use the platform post ID and timestamps with UTC offset, e.g. 2026-01-01T13:00:00Z.")
+    for key in required:
+        value = ask(key, data.get(key, ""))
+        if value is None:
+            return
+        data[key] = value
+    while True:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        i = menu("Publication measurements · actual payout or eligible analytics inform net reward",
+                 ["Review import", "Change required field", *optional[:5], "More optional metrics"])
+        if not i:
+            return
+        if i == 1:
+            try:
+                results = learning.import_feedback(preview, data)
+            except main.ERRORS as error:
+                error_message(error)
+                continue
+            LOCAL.mkdir(mode=0o700, exist_ok=True)
+            path = LOCAL/f"feedback-{uuid4().hex}.json"
+            main.save(path, data)
+            return path, results
+        if i in (2, 8):
+            fields = required if i == 2 else optional[5:]
+            j = menu("Choose field", fields)
+            if not j:
+                continue
+            key = fields[j-1]
+        else:
+            key = optional[i-3]
+        label = {"approval": "approval (pending, approved, rejected)",
+                 "country_percentages": 'country_percentages JSON e.g. {"US":80,"FR":20}'}.get(key, key)
+        current = data.get(key, "")
+        value = ask(label, json.dumps(current) if isinstance(current, dict) else current, optional=key in optional)
+        if value == "":
+            data.pop(key, None)
+        elif value is not None:
+            data[key] = value
+
+
+def feedback():
+    path = history(existing=True)
+    if not path:
+        return
+    with closing(learning.readonly(path)) as db:
+        while True:
+            i = menu("Feedback", ["Enter measurements for a registered clip", "Import CSV or JSON"])
+            if not i:
+                return
+            try:
+                # Run the real importer on a disposable snapshot, including correction checks.
+                with closing(sqlite3.connect(":memory:")) as preview:
+                    db.backup(preview)
+                    preview.row_factory = sqlite3.Row
+                    if i == 1:
+                        entry = feedback_form(db, preview)
+                        if not entry:
+                            continue
+                        source, results = entry
+                    else:
+                        files = [*sorted((PRIVATE/"reports").glob("*.csv")), *sorted((PRIVATE/"reports").glob("*.json")),
+                                 *sorted(LOCAL.glob("feedback-*.json")), *sorted(ROOT.glob("*.csv"))]
+                        source = pick_path("Performance file", files)
+                        if not source:
+                            continue
+                        results = learning.feedback(preview, source)
+                print(json.dumps(results, indent=2))
+                args = ["--db", str(path), "feedback", "--input", str(source)]
+                print(shlex.join(command(args)))
+                action = menu("Existing rows for these IDs will be replaced by complete corrections",
+                              ["Confirm import", "Print only"])
+                if action == 1:
+                    return execute(args)
+                if action == 2:
+                    return
+            except main.ERRORS as error:
+                error_message(error)
+
+
+def inspect_data():
+    i = menu("Training data", ["History, registered clips and feedback", "Inspect ranked dataset"])
+    if i == 1:
+        path = history(existing=True)
+        if not path:
+            return
+        with closing(learning.readonly(path)) as db:
+            rows = variants(db)
+            print(f"{len(rows)} registered clips · {sum(bool(r['data']) for r in rows)} feedback rows")
+            print("Platforms", dict(Counter(r["platform"] for r in rows)))
+            j = menu("Select a clip for details", [describe(r) for r in rows])
+            if j:
+                row = rows[j-1]
+                print(row["path"], f"\nIn window {row['mature']} · net {row['net']}")
+                print(row["data"] or "No feedback")
+                experiment = Path(row["path"]).parent/"experiment.json"
+                if experiment.is_file():
+                    details = json.loads(experiment.read_text())
+                    print({key: details.get(key) for key in ("analysis", "policy", "observations", "variants")})
+    elif i == 2:
+        selected = select_report()
+        if selected:
+            fields, report = selected
+            clips = report["highlights"]
+            print(f"{report['video_id']} · {len(clips)} ranks · extraction {fields['input'] or 'supply --input'}")
+            print("Vibes", dict(Counter(v for c in clips for v in c.get("vibes", []))))
+            print("Peaks", dict(Counter(c["peak_type"] for c in clips)))
+
+
+def inspect_assets():
+    folder = library()
+    if folder:
+        for a in editing.manifest(folder):
+            path = (folder/a["file"]).resolve()
+            print("OK" if path.is_relative_to(folder) and path.is_file() else "Missing or invalid file",
+                  json.dumps(a, ensure_ascii=False))
+
+
+def presets(last=False):
+    if not last:
+        i = menu("Campaigns and presets", ["Inspect campaign", "Load saved editing or training settings",
+                                          "Customize a campaign copy"])
+        if not i:
+            return
+        if i in (1, 3):
+            path = pick_path("Campaign JSON", campaigns())
+            if path:
+                if i == 3:
+                    campaign_copy(path)
+                    return
+                data = json.loads(path.read_text())
+                print(json.dumps(data, indent=2))
+                for platform in data["allowed_platforms"]:
+                    editing.campaign(data, platform, "ANY")
+            return
+    paths = sorted(p for p in LOCAL.glob("*.args") if p.name.startswith("last-") == last)
+    path = pick_path("Previous sessions" if last else "Presets", paths)
+    if path:
+        job = load_preset(path)
+        if not job["db"].is_file():
+            print(f"History {job['db']} does not exist. Choose or confirm a new history.")
+            if not select(job, "db"):
+                return
+        return review(job)
+
+
+def train():
+    i = menu("Training", ["Generate variants with new history", "Continue an existing history",
+                          "Import publication feedback", "Review results (read-only)"])
+    if i in (1, 2):
+        return configure("train", "new" if i == 1 else "continue")
+    if i == 3:
+        return feedback()
+    if i == 4:
+        return status()
+
+
+def run():
+    actions = {"Create edited clips": lambda: configure("edit"), "Train editing system": train,
+               "Evaluate results (read-only status)": status, "Provide publication feedback": feedback,
+               "Inspect training data": inspect_data, "Campaigns and presets": presets,
+               "Inspect external assets": inspect_assets, "Reuse previous session": lambda: presets(True)}
+    code = 0
+    while True:
+        try:
+            i = menu("KEYFRAME EDITING", actions, back="Exit")
+            if not i:
+                return code
+            result = list(actions.values())[i-1]()
+            if result is not None:
+                code = result
+        except main.ERRORS + (SystemExit,) as error:
+            error_message(error)
+        except EOFError:
+            return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run())
+    except KeyboardInterrupt:
+        sys.exit(130)

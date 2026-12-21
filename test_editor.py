@@ -1,9 +1,15 @@
+import io
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import command_builder as builder
+import main
 
 import editing
 import learning
@@ -162,3 +168,114 @@ class Editor(unittest.TestCase):
                          "Ready<00:00:01.500><c> set</c>\n\n"
                          "00:00:02.000 --> 00:00:03.000\nReady set\nGo\n")
         self.assertEqual(list(editing.cues(track)),[(1,1.5,"Ready"),(1.5,2," set"),(2,3,"Go")])
+
+    def review_pair(self):
+        path = self.root/"from another machine.html"
+        summary = {k: CLIP[k] for k in ("rank", "start", "end", "score", "vibes", "audio_events")}
+        data = dict(id="demo", clips=[summary])
+        path.write_text(f'<script type="application/json" id="data">{json.dumps(data)}</script>')
+        main.save(path.with_suffix(".json"), dict(video_id="demo", metadata={}, duration=5, highlights=[CLIP]))
+        return path
+
+    def test_review_requires_matching_analysis(self):
+        html = self.review_pair()
+        companion = html.with_suffix(".json")
+        self.assertEqual(editing.load_report(html)["highlights"], [CLIP])
+        moved = companion.rename(self.root/"different name.json")
+        with self.assertRaisesRegex(ValueError, "--analysis-json"):
+            editing.load_report(html)
+        self.assertEqual(editing.load_report(html, moved)["video_id"], "demo")
+        html.write_text(html.read_text().replace('"start": 1.1', '"start": 0.3'))
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            editing.load_report(html, moved)
+        html.write_text("<html>unrelated</html>")
+        with self.assertRaisesRegex(ValueError, "Missing analysis data"):
+            editing.load_report(html, moved)
+        with self.assertRaisesRegex(ValueError, "not found"):
+            editing.load_report(self.root/"missing.html")
+
+    def test_builder_commands(self):
+        html = self.review_pair()
+        folder = self.root/"extraction"
+        folder.mkdir()
+        main.save(folder/"extraction.json", {"media":"ok"})
+        main.save(folder/"video.info.json", {"id":"demo"})
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=160x90:duration=5",
+                        "-f", "lavfi", "-i", "sine=duration=5", "-c:v", "ffv1", folder/"video.mkv"], check=True)
+        campaign = self.root/"my rules.json"
+        main.save(campaign, dict(RULES, width=720))
+        local = self.root/"local"
+        output = self.root/"exports with spaces"
+        with patch.object(builder, "LOCAL", local), patch.object(builder, "HISTORY", self.path), \
+                patch.object(builder, "campaigns", return_value=[campaign]), patch("sys.stdout", new_callable=io.StringIO) as log:
+            for mode in ("edit", "train"):
+                steps = ["2", str(self.root), "1", "", "", "99", ""]
+                if mode == "train":
+                    steps += ["1", str(self.root/"train.sqlite")]
+                else:
+                    steps += [""]
+                # Change output, disable the external library, save, then print without running.
+                steps += ["2", "10" if mode == "train" else "9", str(output),
+                          "8" if mode == "train" else "7", "3", "0", "3", mode, "4"]
+                with patch("builtins.input", side_effect=steps):
+                    builder.configure(mode, "new" if mode == "train" else None)
+                cmd = shlex.split(log.getvalue().splitlines()[-1])
+                self.assertEqual(cmd[:2], builder.command([]))
+                self.assertFalse((self.root/"train.sqlite").exists())
+                preset = builder.load_preset(local/f"{mode}.args")
+                self.assertEqual(preset, builder.load_preset(local/f"last-{mode}.args"))
+                self.assertEqual(preset["analysis"], html)
+                self.assertEqual(preset["input"], folder)
+                self.assertEqual(preset["output"], output)
+                result = subprocess.run(cmd, cwd=folder, check=True, capture_output=True, text=True)
+                self.assertTrue(Path(result.stdout.strip()).is_file())
+                self.assertIn("Validated", result.stderr)
+        self.assertEqual(len(list(output.glob("*/*/video.mp4"))), 2)
+
+    def test_feedback_preview_and_readonly_status(self):
+        self.add()
+        before = self.path.read_bytes()
+        steps = ["1", "1", ROW["video_id"], ROW["published_at"], ROW["measured_at"],
+                 "3", "bad", "1", "3", "8", "1", "2"]
+        with patch.object(builder, "LOCAL", self.root), patch.object(builder, "history", return_value=self.path), \
+                patch("builtins.input", side_effect=steps), patch("sys.stdout", new_callable=io.StringIO):
+            builder.feedback()
+        result = subprocess.run(builder.command(["--db", str(self.path), "status"]), check=True, capture_output=True)
+        self.assertEqual(json.loads(result.stdout)[0]["published"], 0)
+        self.assertEqual(before, self.path.read_bytes())
+        missing = self.root/"missing.sqlite"
+        with self.assertRaisesRegex(ValueError, "History not found"):
+            learning.readonly(missing)
+        self.assertFalse(missing.exists())
+        path = next(self.root.glob("feedback-*.json"))
+        self.assertEqual(learning.feedback(self.db, path)[0]["net"], 7.48)
+
+    def test_library_permissions_and_errors(self):
+        self.assertEqual(editing.DEFAULT_ASSETS, ROOT.parent/"KeyFrameEditing-private/assets")
+        a = dict(kind="footage", id="game", commercial=True, license="fixture",
+                 campaigns=["demo"], platforms=["tiktok"], file="absent.mp4")
+        main.save(self.root/"assets.json", [a])
+        self.assertTrue(editing.permitted(a, RULES, "tiktok"))
+        for rules in [dict(RULES, prohibited_edits=["split"]), dict(RULES, allowed_asset_ids=[])]:
+            self.assertFalse(editing.permitted(a, rules, "tiktok"))
+        self.assertEqual(editing.assets(self.root, RULES, "youtube_shorts", "game"), [])
+        with self.assertRaisesRegex(ValueError, "absent.mp4"):
+            editing.assets(self.root, RULES, "tiktok", "game")
+        with self.assertRaisesRegex(ValueError, "Asset directory"):
+            editing.assets(self.root/"missing", RULES, "tiktok")
+
+    def test_campaign_copy_and_cancel(self):
+        path = self.root/"original.json"
+        main.save(path, RULES)
+        job = dict(campaign=path)
+        steps = ["1", "70", "8", "1", "5", "4", "1", "8", "short clips"]
+        with patch.object(builder, "LOCAL", self.root), patch("builtins.input", side_effect=steps), \
+                patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertTrue(builder.select(job, "save campaign copy"))
+            self.assertIn("Invalid campaign duration", log.getvalue())
+            self.assertIn(job["campaign"], builder.campaigns())
+        self.assertEqual(json.loads(path.read_text()), RULES)
+        self.assertEqual(builder.rules(job), dict(RULES, minimum_duration_seconds=5, required_captions=True))
+        with patch("builtins.input", return_value="0"), patch("sys.stdout", new_callable=io.StringIO):
+            self.assertFalse(builder.select(job, "campaign"))
+        self.assertEqual(job["campaign"].name, "short clips.json")

@@ -16,23 +16,73 @@ python -m pip install -r requirements.txt
 python -m unittest -v
 ```
 
-## Render
+## Interactive workflow
 
-Point `--input` at **one extraction directory** with extraction.json, video.*, video.info.json and optional video.*.vtt or transcript.jsonl. Pass the analyzer's JSON via `--analysis` or place highlights.json in the input directory. Video IDs and durations must agree. Both tagged and earlier untagged analyzer reports work. No upstream changes or new inference.
+Activate the environment and run `python command_builder.py`. Press Enter for a displayed default, 0 to go back in a menu, or `/back` at a text prompt. Enter paths with spaces directly. Relative paths start in your terminal's working directory and `~` expands to your home directory.
 
-Edit [campaign.json](examples/campaign.json) for your real terms, mentions and costs. Its numbers and handle are examples. Then run from this directory.
+1. Choose **Create edited clips** or **Train editing system**. For training, create a fresh SQLite history or continue an existing one. Both modes start from ranked reports. Training renders controlled variants, publication feedback supplies rewards, and editing uses the selected history.
+2. Select a report by path, directory or previous selection. Supply any missing companion JSON and extraction directory. Choose a campaign and one permitted platform, then enter ranks separated by spaces. Each rank produces one edit or the chosen number of training variants.
+3. **Modify settings** changes individual inputs, output, history, library and split footage. Advanced settings include account, country, seed and the companion JSON for HTML. **Save campaign copy** lets you adjust duration limits, width, caption requirements, audio permissions and prohibited edits in a new `.keyframe/campaigns/` JSON file. Follow the actual campaign terms. Changed rules have separate learning histories. The builder defaults to the repository's `output/` and `editing.sqlite`.
+4. **Save preset** stores the CLI arguments in Git-ignored `.keyframe/*.args`. Open **Campaigns and presets** to reload them. **Reuse previous session** restores the last printed or launched edit or training job separately. The builder remembers absolute input paths. Reselect moved files and save again after relocating them.
+5. **Print command only** validates and prints a shell-quoted command without rendering. **Execute** checks the plan, shows the planned edits and asks for confirmation. Commands run in the current Python environment with normal progress, errors and Ctrl+C. The CLI remains independent of the menu.
+
+Use **Provide publication feedback** to pick a registered clip and enter real measurements or import CSV/JSON. Review the reward preview before confirming a write. Generated feedback files stay in `.keyframe/`, including print-only drafts. **Evaluate results** runs read-only `status`. **Inspect training data** shows registered clips, missing exports, feedback, and report tags. The builder discovers local histories, campaigns in `campaigns/` or the private directory, and performance files in the private `reports/` directory. Custom paths also work.
+
+## Private library and migration
+
+Keep the two folders together under any parent directory.
+
+```text
+Desktop/
+├── KeyFrameEditing_V1/
+│   ├── main.py
+│   ├── command_builder.py
+│   └── examples/
+└── KeyFrameEditing-private/
+    ├── campaign.json          (optional)
+    ├── reports/               (optional)
+    └── assets/
+        ├── assets.json
+        ├── footage/
+        ├── music/
+        └── sound_effects/     (or sfx/ if the manifest uses it)
+```
+
+The default library is resolved from the editor's location. Use `--assets "/other/library"` to select another directory containing assets.json, or `--no-assets` to disable it. Without a default directory, ordinary jobs warn and continue without assets. A missing explicit library, required split, manifest, or eligible file fails validation. **Inspect external assets** shows metadata and missing files, including disabled placeholders.
+
+For an old home-directory library, run this once from the repository root on a system with GNU cp and copy-on-write support. Skip it if the sibling already exists. This leaves the original intact and shares media blocks until either copy changes.
 
 ```bash
-source .venv/bin/activate
-source_dir=/path/to/extracted/recording
-analysis=/path/to/results/highlights.json
+old="$HOME/KeyFrameEditing-private"
+new="../KeyFrameEditing-private"
+if [ -d "$old/assets" ] && [ ! -e "$new" ] && [ ! -L "$new" ]; then
+  cp -a --reflink=always -T -n "$old" "$new" && diff -qr "$old" "$new"
+fi
+```
 
-python main.py train --input "$source_dir" --analysis "$analysis" --ranks 1 \
-  --campaign examples/campaign.json --platform youtube_shorts --target-country GB \
-  --variants 5 --assets examples/assets
+If reflinks are unavailable, keep using `--assets "$old/assets"` until you can transfer the directory with a verified backup. Compare the files, inspect the sibling library and check a job before retiring the old copy. Preserve relative file names, asset IDs, costs and license metadata. For a fresh library, copy the [disabled template](examples/assets/assets.json) into a new private assets directory and add authorized files there. Never place private media in `examples/`.
 
-python main.py edit --input "$source_dir" --analysis "$analysis" --ranks 2 4 \
-  --campaign examples/campaign.json --platform tiktok --target-country US --account creator
+## Report and source files
+
+Use `--analysis` for an exported **HTML review** anywhere on disk. The analyzer embeds a clip summary in the JSON script with ID `data`. Full peak timing, signals, source flags and creator metadata live in the companion JSON. Keep `highlights.html` and `highlights.json` together with matching base names. For separate or renamed files add `--analysis-json "/path/to/full analysis.json"`. The editor verifies the video ID and ranked clip summaries against that file. Invalid HTML never falls back to another report. No scripts are executed.
+
+The original recording is separate. Use `--input` for **one extraction directory** containing successful `extraction.json`, one `video.*` media file with audio, and `video.info.json` (otherwise the directory name must match the video ID). Keep any VTT captions or `transcript.jsonl` there too. Campaigns requiring captions need usable timed text. Video IDs and durations must agree. With an explicit report, the editor can find extraction.json beside it or in an adjacent `extraction/` subdirectory. Supply `--input` for other locations or ambiguous matches. Neither upstream program needs to be installed.
+
+Direct `--analysis /path/to/highlights.json` still works for tagged and older untagged results. Omitting `--analysis` with explicit `--input` still reads `INPUT/highlights.json`.
+
+## Direct editing and training
+
+Replace the paths and example campaign terms for your recording. All commands work without the builder.
+
+```bash
+source_dir="/path/to/extracted recording"
+analysis="/path/to/review/highlights.html"
+
+python main.py --db editing.sqlite edit --input "$source_dir" --analysis "$analysis" \
+  --ranks 2 4 --campaign examples/campaign.json --platform tiktok --target-country US --account creator
+
+python main.py --db editing.sqlite train --input "$source_dir" --analysis "$analysis" \
+  --ranks 1 --campaign examples/campaign.json --platform youtube_shorts --target-country GB --variants 5
 ```
 
 Omit `--target-country` or use `--target-country any` for no geographic preference in train or edit. Exports and status show ANY and the learner skips the target country feature. Campaign eligibility and payout thresholds still apply to actual audience data.
@@ -46,9 +96,9 @@ Rank defaults to 1. Use `--ranks 1 3` for two separate highlights. Platform choi
 
 ## Split screen
 
-Place your authorized recording in `examples/assets/footage/gameplay.mp4`. In `examples/assets/assets.json`, edit the gameplay_01 entry with the actual license, commercial permission, campaign IDs, platforms and cost. Copy the entry with a distinct ID and path for each additional video.
+Place your authorized recording in `../KeyFrameEditing-private/assets/footage/gameplay.mp4`. In the private `assets.json`, edit the gameplay_01 entry with the actual license, commercial permission, campaign IDs, platforms and cost. Copy the entry with a distinct ID and path for each additional video.
 
-Append `--assets examples/assets --split gameplay_01` to train or edit. The selected footage stays fixed across all variants. The top half fits the full highlight. The bottom half center-crops the selected video to fill, starting at zero and looping muted when necessary. Captions and grades apply over the composite. Omit --split for a single video. Campaigns can prohibit split via prohibited_edits or limit IDs via allowed_asset_ids. Feedback asset_cost overrides the combined cost of footage and added audio.
+Append `--split gameplay_01` to train or edit. The selected footage stays fixed across all variants. The top half fits the full highlight. The bottom half center-crops the selected video to fill, starting at zero and looping muted when necessary. Captions and grades apply over the composite. Omit --split for a single video. Campaigns can prohibit split via prohibited_edits or limit IDs via allowed_asset_ids. Feedback asset_cost overrides the combined cost of footage and added audio.
 
 ## Campaign and assets
 
@@ -76,6 +126,8 @@ python main.py status
 - Status summarizes all publications by rule version, platform, country and preset. Learning uses only the earliest publication per source interval under identical campaign rules, across platforms. SQLite persists the evidence. The next edit automatically replays corrected rows. At 12 usable intervals and three observations each for at least two available presets, MABWiser compares mean net. At 40 supported intervals it fits a shared linear contextual policy using creator, account, platform, target country, duration, score, vibes, sound confidence and signal ranks where present. 20% random exploration includes new presets. Before these gates assignment is random. These are initial heuristics. Sparse or biased data can mislead, and estimates may differ from final payouts. No demonstrated revenue lift.
 
 ## Reuse and limits
+
+Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. Only split footage can be pinned by ID. There is no free-text editing prompt, manual category override, transition editor, forced music/SFX, automatic split selection or reference-video training. Tags come from the report. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
 
 [FFmpeg and FFprobe](https://ffmpeg.org/legal.html) (LGPL 2.1+ or GPL depending on build), [libass](https://github.com/libass/libass) (ISC), [OpenH264](https://github.com/cisco/openh264/blob/master/LICENSE) (BSD-2-Clause) or [x264](https://code.videolan.org/videolan/x264) (GPL 2+ for the open-source build) handle media. The analyzer's rolling-caption logic uses [webvtt-py](https://github.com/glut23/webvtt-py) (MIT). [tqdm](https://github.com/tqdm/tqdm) (MPL 2.0 and MIT) handles progress. [MABWiser](https://github.com/fidelity/mabwiser) (Apache 2.0) and its [scikit-learn](https://github.com/scikit-learn/scikit-learn) dependency (BSD-3-Clause) handle learning. SQLite is public domain.
 

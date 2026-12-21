@@ -22,43 +22,41 @@ tags:
 - **Training** · [[#How training works]] · [[#Which posts actually count?]] · [[#Read status]]
 - **Maintenance** · [[#Back up before a large import]] · [[#Troubleshooting]]
 
-> [!info]- Local files on this laptop
-> This note can live anywhere in your vault. Project file links point to the current laptop. If the project moves, update those links and the startup paths.
-
 ## Start here
 
-Run these in Bash each time you open a terminal. The paths below match the existing recording and tagged analysis on this laptop. Replace both paths together for another recording.
+Open Bash in the editor repository. Use the menu or set the variables below for direct commands. Select a matching extraction and exported review from any directory.
 
 ```bash
-cd "$HOME/Desktop/KeyFrameEditing_V1"
 source .venv/bin/activate
-src="$HOME/Desktop/DataExtraction/data/youtube/FWJVFJXMqPU"
-report="$HOME/Desktop/KeyframeAnalysis_V1/results/FWJVFJXMqPU/tagged/highlights.json"
+python command_builder.py
+src="/path/to/extracted recording"
+report="/path/to/review/highlights.html"
+work="$(dirname "$PWD")/KeyFrameEditing-private"
 db="$PWD/editing.sqlite"
 ```
 
-The installed environment is ready. For a new machine, follow the Install section in [README.md](file:///home/laarrrrry/Desktop/KeyFrameEditing_V1/README.md). Run `python main.py train --help` or `python main.py edit --help` for flags.
+Keep the matching JSON next to the HTML or add `--analysis-json "/path/to/full.json"` to the render command. A full JSON report can also be used directly. See [README.md](README.md) for installation, migration and saved presets. Run `python main.py train --help` or `python main.py edit --help` for flags.
 
 > [!example] Try one short highlight in isolation
 > This uses the example rules and writes to a separate practice database. The rendered mention is a placeholder. Keep this run private.
 
 ```bash
 python main.py --db practice.sqlite train \
-  --input "$src" --analysis "$report" --ranks 235 \
+  --input "$src" --analysis "$report" --ranks 1 \
   --campaign examples/campaign.json --platform youtube_shorts \
   --variants 5 --output output/practice
 python main.py --db practice.sqlite status
 ```
 
-If the [existing sample](file:///home/laarrrrry/Desktop/KeyFrameEditing_V1/output/sample) is still on disk, you can inspect it without rendering again. Its database is `output/sample/sample.sqlite`.
+If the [existing sample](output/sample) is still on disk, you can inspect it without rendering again. Its database is `output/sample/sample.sqlite`.
 
-**Choose a rank.** Open the analyzer's adjacent highlights.html if available, or list the first ten candidates in your terminal.
+**Choose a rank.** Open the HTML review or list the first ten candidates in your terminal. For a separate JSON path, pass it as the second argument after the report.
 
 ```bash
 python - "$report" <<'PY'
-import json, sys
-with open(sys.argv[1]) as f:
-    clips = json.load(f)["highlights"]
+import sys, editing
+from pathlib import Path
+clips = editing.load_report(*map(Path, sys.argv[1:]))["highlights"]
 for c in clips[:10]:
     print(c["rank"], round(c["end"]-c["start"], 2), "seconds",
           c["peak_type"], c.get("vibes", []))
@@ -74,7 +72,6 @@ Use the rank from this report. The analyzer's chronological ID can differ. The e
 Create private working copies once. These commands use a folder outside the repository and preserve existing files.
 
 ```bash
-work="$HOME/KeyFrameEditing-private"
 mkdir -p "$work/assets/"{music,sound_effects,footage} "$work/reports"
 cp -n examples/campaign.json "$work/campaign.json"
 cp -n examples/assets/assets.json "$work/assets/assets.json"
@@ -116,10 +113,10 @@ In later sessions restore the `work` variable along with the startup variables. 
 ## Asset library
 
 1. Copy authorized media into the appropriate folder under `$work/assets`.
-2. Edit `$work/assets/assets.json`. Keep one JSON array of entries. Use [the template](file:///home/laarrrrry/Desktop/KeyFrameEditing_V1/examples/assets/assets.json) as a starting point. File paths are relative to the manifest directory.
+2. Edit `$work/assets/assets.json`. Keep one JSON array of entries. Use [the template](examples/assets/assets.json) as a starting point. File paths are relative to the manifest directory.
 3. Give every asset a unique ID using letters, numbers, underscores, periods or hyphens. Keep that ID tied to the same file and treatment. Use a fresh ID when replacing a track or changing its mix substantially.
 4. Supply the actual license description, commercial permission, allowed platforms, campaign IDs and per-use cost. The program trusts these declarations. Leave unauthorized entries disabled. Check rights to the original recording and its existing audio separately.
-5. Include `--assets "$work/assets"` each time you want these choices available. The editor reads the manifest on each run.
+5. The editor automatically uses the sibling library. Override it with `--assets DIR` or disable it with `--no-assets`.
 
 ### Music and sound effects
 
@@ -153,7 +150,7 @@ After editing the private campaign, define a Bash array of common options. Repla
 
 ```bash
 common=(--input "$src" --analysis "$report" --campaign "$work/campaign.json"
-        --platform youtube_shorts --account my_account --assets "$work/assets")
+        --platform youtube_shorts --account my_account)
 ```
 
 Choose **one** of these recipes for a run. Adjust ranks to the current report.
@@ -247,7 +244,7 @@ For a Monday 13:00 UTC post with a 72-hour window, collect Thursday from 13:00 t
 
 ### What to submit
 
-Use [the CSV template](file:///home/laarrrrry/Desktop/KeyFrameEditing_V1/examples/performance.csv) or a JSON object or array. Replace the fictional data. JSON is convenient for country distributions. Below is a synthetic example using the demo rules.
+Use [the CSV template](examples/performance.csv) or a JSON object or array. Replace the fictional data. JSON is convenient for country distributions. Below is a synthetic example using the demo rules.
 
 ```json
 {

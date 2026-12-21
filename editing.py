@@ -3,10 +3,14 @@ import json
 import math
 import re
 from html import unescape
+from html.parser import HTMLParser
+from pathlib import Path
 
 import webvtt
 
 from media import probe
+
+DEFAULT_ASSETS = Path(__file__).resolve().parent.parent / "KeyFrameEditing-private" / "assets"
 
 # Conservative short-form envelope, including the account-independent TikTok limit.
 PROFILES = {
@@ -35,6 +39,7 @@ def number(x):
 
 
 def campaign(rules, platform, country):
+    require(isinstance(rules, dict), "Expected a campaign JSON object")
     unknown = rules.keys() - LISTS - FLAGS - NUMBERS - {"campaign_id", "watermark"}
     require(not unknown, f"Unsupported campaign rules: {sorted(unknown)}")
     for k in LISTS & rules.keys():
@@ -64,6 +69,8 @@ def campaign(rules, platform, country):
     profile = dict(PROFILES[platform], width=rules.get("width", 1080), fps=30,
                    max_seconds=min(180, rules.get("maximum_duration_seconds", 180)))
     profile["min_seconds"] = max(profile["min_seconds"], rules.get("minimum_duration_seconds", 0))
+    require(profile["max_seconds"] > 0 and profile["min_seconds"] <= profile["max_seconds"],
+            "Invalid campaign duration range for this platform")
     return profile, lines
 
 
@@ -93,9 +100,81 @@ def cues(path):
             yield a, b, unescape(re.sub(r"<[^>]+>", "", text))
 
 
-def inputs(folder, analysis, ranks):
-    require(folder.is_dir(), "Input must be an extraction directory")
-    report = json.loads(analysis.read_text())
+class Review(HTMLParser):
+    """Read only the analyzer's inert JSON script, never its JavaScript."""
+    reading = False
+    data = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and dict(attrs).get("id") == "data":
+            require(dict(attrs).get("type") == "application/json" and self.data is None,
+                    "Expected a single JSON data script in HTML review")
+            self.reading = True
+
+    def handle_data(self, data):
+        if self.reading:
+            self.data = json.loads(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.reading = False
+
+
+def review_data(path):
+    parser = Review()
+    try:
+        parser.feed(path.read_text(encoding="utf-8"))
+        parser.close()
+    except ValueError as error:
+        raise ValueError(f"Invalid HTML review {path}: {error}") from error
+    data = parser.data
+    require(not parser.reading and isinstance(data, dict) and data.get("id")
+            and isinstance(data.get("clips"), list) and data["clips"],
+            f"Missing analysis data in {path}. Select an exported HTML review with ranked clips")
+    return data
+
+
+def load_report(path, companion=None):
+    require(path.is_file(), f"Analysis file not found: {path}")
+    review = None
+    if path.suffix.lower() in (".html", ".htm"):
+        review = review_data(path)
+        path = companion or path.with_suffix(".json")
+        require(path.is_file(), f"Missing full analysis {path}. Supply the matching --analysis-json file")
+    else:
+        require(not companion, "--analysis-json requires an HTML --analysis report")
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"Invalid analysis JSON {path}: {error}") from error
+    require(isinstance(report, dict) and report.get("video_id") and isinstance(report.get("metadata"), dict)
+            and (number(report.get("duration")) or report.get("duration_source") == "observed lower bound")
+            and isinstance(report.get("highlights"), list) and report["highlights"],
+            f"Expected full analysis JSON with video ID, metadata, duration and highlights in {path}")
+    clips = report["highlights"]
+    for c in clips:
+        require(isinstance(c, dict) and type(c.get("rank")) is int and c["rank"] > 0
+                and all(number(c.get(k)) for k in ("start", "peak", "end"))
+                and isinstance(c.get("peak_type"), str) and c["peak_type"],
+                f"Invalid ranked highlight or missing peak data in {path}")
+    if review:
+        require(review["id"] == report["video_id"] and len(review["clips"]) == len(clips)
+                and all(isinstance(summary, dict) and {"rank", "start", "end"} <= summary.keys()
+                        and all(k in clip and clip[k] == v for k, v in summary.items())
+                        for summary, clip in zip(review["clips"], clips)),
+                f"HTML review and {path} disagree. Select the matching analysis pair")
+    return report
+
+
+def extraction(analysis):
+    candidates = [folder for folder in (analysis.parent, analysis.parent / "extraction")
+                  if (folder / "extraction.json").is_file()]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def inputs(folder, analysis, ranks, companion=None):
+    require(folder and folder.is_dir(), "Supply --input with the matching extraction directory")
+    report = load_report(analysis, companion)
     manifest = json.loads((folder / "extraction.json").read_text())
     require(manifest.get("media") == "ok", "Extraction media did not pass validation")
     files = [p.resolve() for p in folder.glob("video.*") if p.suffix.lower() in
@@ -129,30 +208,42 @@ def inputs(folder, analysis, ranks):
     return files[0], streams["video"], report, selected, transcript, timed
 
 
-def assets(folder, rules, platform, split=None):
-    if not folder:
-        return []
-    result, ids = [], set()
-    for a in json.loads((folder / "assets.json").read_text()):
+def manifest(folder):
+    require(folder.is_dir(), f"Asset directory not found: {folder}. Check --assets")
+    path = folder / "assets.json"
+    require(path.is_file(), f"Missing asset manifest: {path}")
+    entries = json.loads(path.read_text())
+    require(isinstance(entries, list), f"Expected an array in {path}")
+    ids = set()
+    for a in entries:
         key = a["id"]
         require(re.fullmatch(r"[\w.-]+", key) and key not in ids, "Invalid or duplicate asset ID")
         ids.add(key)
         kind = a["kind"]
         require(kind in ("sfx", "music", "footage"), "Unknown asset kind")
-        if kind == "footage" and (key != split or "split" in rules.get("prohibited_edits", [])):
-            continue
-        flag = "allow_music" if kind == "music" else "allow_sound_effects"
-        if kind != "footage" and (not rules.get(flag) or kind in rules.get("prohibited_edits", [])):
-            continue
-        if key not in rules.get("allowed_asset_ids", ids):
-            continue
-        if a.get("commercial") is not True or not isinstance(a.get("license"), str) or not a["license"].strip():
-            continue
-        if not all(isinstance(a.get(k), list) and v in a[k] for k, v in
-                   [("platforms", platform), ("campaigns", rules["campaign_id"])]):
+    return entries
+
+
+def permitted(a, rules, platform):
+    kind = a["kind"]
+    edit = "split" if kind == "footage" else kind
+    flag = "allow_music" if kind == "music" else "allow_sound_effects"
+    return (edit not in rules.get("prohibited_edits", []) and (edit == "split" or rules.get(flag))
+            and a["id"] in rules.get("allowed_asset_ids", [a["id"]])
+            and a.get("commercial") is True and isinstance(a.get("license"), str) and a["license"].strip()
+            and all(isinstance(a.get(k), list) and v in a[k] for k, v in
+                    [("platforms", platform), ("campaigns", rules["campaign_id"])]))
+
+
+def assets(folder, rules, platform, split=None):
+    result = []
+    for a in manifest(folder) if folder else []:
+        kind = a["kind"]
+        if (kind == "footage" and a["id"] != split) or not permitted(a, rules, platform):
             continue
         path = (folder / a["file"]).resolve()
-        require(path.is_relative_to(folder.resolve()) and path.is_file(), "Invalid asset path")
+        require(path.is_relative_to(folder.resolve()) and path.is_file(),
+                f"Missing or invalid asset {a['id']}: {path}")
         metadata = probe(path)
         if kind == "footage":
             length = float(metadata["format"]["duration"])

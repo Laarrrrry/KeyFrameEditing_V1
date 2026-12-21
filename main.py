@@ -1,6 +1,7 @@
 """Short-form editor for ranked KeyframeAnalysis_V1 highlights."""
 import argparse
 import json
+import os
 import random
 import secrets
 import sqlite3
@@ -46,14 +47,42 @@ def experiment_presets(presets, count, seed):
     return [*first.values(), *extra][:count]
 
 
-def batch(args, db):
-    started = monotonic()
-    print("Loading campaign and highlights", file=sys.stderr)
+def prepare(args):
+    """Plan the entire batch without creating a history or any output."""
+    editing.require(args.analysis or args.input, "Supply --analysis HTML/JSON or --input with highlights.json")
+    analysis = (args.analysis or args.input / "highlights.json").resolve()
+    editing.require(analysis.is_file(), f"Analysis file not found: {analysis}")
+    folder = args.input or editing.extraction(analysis)
+    if not folder:
+        editing.load_report(analysis, args.analysis_json)
+        raise ValueError("Supply --input with the matching extraction directory containing extraction.json")
+    folder = folder.resolve()
+    output, history = args.output.resolve(), args.db.resolve()
+    editing.require(not any(p.is_relative_to(folder) for p in (output, history)),
+                    "Keep output and DB outside extraction")
+    editing.require(not output.is_relative_to(history) and (not output.exists() or output.is_dir()),
+                    f"Output conflicts with a file or database: {output}")
+    parent = next(p for p in (output, *output.parents) if p.exists())
+    editing.require(parent.is_dir() and os.access(parent, os.W_OK), f"Cannot write output under {parent}")
+    editing.require(history.parent.is_dir() and os.access(history.parent, os.W_OK)
+                    and (not history.exists() or history.is_file() and os.access(history, os.W_OK)),
+                    f"Check SQLite file and parent directory permissions: {history}")
+    with closing(learning.readonly(history) if history.exists() else learning.connect(":memory:")) as db:
+        db.execute("SELECT variant_id FROM variants LIMIT 0")
+        return plan_batch(args, db, folder, analysis)
+
+
+def plan_batch(args, db, folder, analysis):
     rules = json.loads(args.campaign.read_text())
     profile, overlays = editing.campaign(rules, args.platform, args.target_country)
-    analysis = (args.analysis or args.input / "highlights.json").resolve()
-    video, stream, report, clips, transcript, timed = editing.inputs(args.input.resolve(), analysis, args.ranks)
-    library = editing.assets(args.assets, rules, args.platform, args.split)
+    video, stream, report, clips, transcript, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
+    assets = args.assets
+    if not assets and not args.no_assets:
+        if editing.DEFAULT_ASSETS.exists() or args.split:
+            assets = editing.DEFAULT_ASSETS
+        else:
+            print(f"No library at {editing.DEFAULT_ASSETS}. Use --assets DIR or --no-assets", file=sys.stderr)
+    library = editing.assets(assets, rules, args.platform, args.split)
     footage = next((a for a in library if a["kind"] == "footage"), None)
     if args.split is not None:
         editing.require(footage, "Split footage unavailable. Check --assets, ID, license and campaign permissions")
@@ -94,10 +123,17 @@ def batch(args, db):
                        highlight=clip, campaign=rules, ffmpeg=version, policy=policy,
                        observations=observations, candidates=list(presets), batch_seed=args.seed,
                        variants={v["variant_id"]:v["preset"] for v in variants})
+        if analysis.suffix.lower() in (".html", ".htm"):
+            details["analysis_json"] = str((args.analysis_json or analysis.with_suffix(".json")).resolve())
         experiments[experiment] = details
         for cfg in variants:
+            cfg["ffmpeg_args"] = media.command(video, cfg, encoder)
             jobs.append((experiment, cfg, cues, review))
 
+    return experiments, jobs
+
+
+def batch(db, experiments, jobs, started):
     for experiment, details in experiments.items():
         experiment.mkdir(parents=True)
         save(experiment / "experiment.json", details)
@@ -109,11 +145,12 @@ def batch(args, db):
             if overall.disable:
                 print(f"{label} Rendering", file=sys.stderr)
             dest = experiment / cfg["variant_id"]
+            rules = experiments[experiment]["campaign"]
+            overlays = cfg["overlays"]
             with TemporaryDirectory(dir=experiment) as temp:
                 stage = Path(temp)
                 if cues or overlays:
                     media.subtitles(stage / "display.ass", cfg, cues)
-                cfg["ffmpeg_args"] = media.command(video, cfg, encoder)
                 save(stage / "editing_config.json", cfg)
                 effect = cfg["preset"].partition("/")[0]
                 with progress(f"{i}/{len(jobs)} Render {effect}", cfg["duration"], 1) as current:
@@ -144,43 +181,61 @@ def batch(args, db):
     print(f"Exported {len(jobs)} in {monotonic()-started:.1f}s", file=sys.stderr)
 
 
-def main():
+def path_arg(value):
+    return Path(value).expanduser()
+
+
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=Path("editing.sqlite"))
+    parser.add_argument("--db", type=path_arg, default=Path("editing.sqlite"))
     sub = parser.add_subparsers(dest="command", required=True)
     for mode in ("train","edit"):
         cmd = sub.add_parser(mode)
-        cmd.add_argument("--input", required=True, type=Path)
-        cmd.add_argument("--analysis", type=Path)
+        cmd.add_argument("--input", type=path_arg, help="Extraction directory (auto beside report or in extraction/)")
+        cmd.add_argument("--analysis", type=path_arg, help="HTML review or full JSON (default: INPUT/highlights.json)")
+        cmd.add_argument("--analysis-json", type=path_arg, help="Full analysis if separate from the HTML review")
         cmd.add_argument("--ranks", nargs="+", type=int, default=[1])
-        cmd.add_argument("--campaign", required=True, type=Path)
+        cmd.add_argument("--campaign", required=True, type=path_arg)
         cmd.add_argument("--platform", choices=editing.PROFILES, required=True)
         cmd.add_argument("--target-country", type=str.upper, default="ANY",
                          help="Eligible country code or ANY for no preference (default). Payout rules still apply.")
         cmd.add_argument("--account")
-        cmd.add_argument("--assets", type=Path)
+        assets = cmd.add_mutually_exclusive_group()
+        assets.add_argument("--assets", type=path_arg, help="Override sibling KeyFrameEditing-private/assets")
+        assets.add_argument("--no-assets", action="store_true", help="Disable the external library")
         cmd.add_argument("--split", metavar="ID", help="Play this imported footage ID below the highlight")
-        cmd.add_argument("--output", type=Path, default=Path("output"))
+        cmd.add_argument("--output", type=path_arg, default=Path("output"))
         cmd.add_argument("--seed", type=int, default=secrets.randbits(32))
         if mode == "train":
             cmd.add_argument("--variants", type=int, default=5)
-    sub.add_parser("feedback").add_argument("--input", type=Path, required=True)
+    sub.add_parser("feedback").add_argument("--input", type=path_arg, required=True)
     sub.add_parser("status")
+    return parser
+
+
+ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError,
+          subprocess.CalledProcessError, sqlite3.Error, RuntimeError, ImportError, editing.webvtt.WebVTTError)
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
     try:
-        if args.command in ("train","edit"):
-            editing.require(not any(p.resolve().is_relative_to(args.input.resolve())
-                                    for p in [args.output, args.db]), "Keep output and DB outside extraction")
-        with closing(learning.connect(args.db)) as db:
-            if args.command == "feedback":
-                print(json.dumps(learning.feedback(db, args.input), indent=2))
-            elif args.command == "status":
+        if args.command in ("train", "edit"):
+            started = monotonic()
+            print("Loading campaign and highlights", file=sys.stderr)
+            experiments, jobs = prepare(args)
+            with closing(learning.connect(args.db)) as db:
+                batch(db, experiments, jobs, started)
+        elif args.command == "status":
+            with closing(learning.readonly(args.db)) as db:
                 print(json.dumps(learning.status(db), indent=2))
-            else:
-                batch(args, db)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError,
-            sqlite3.Error, RuntimeError) as error:
-        parser.error(str(error))
+        else:
+            editing.require(args.db.is_file(), f"Select an existing history for feedback: {args.db}")
+            with closing(learning.connect(args.db)) as db:
+                print(json.dumps(learning.feedback(db, args.input), indent=2))
+    except ERRORS as error:
+        parser.error(f"Missing field {error}" if isinstance(error, KeyError) else str(error))
 
 
 if __name__ == "__main__":

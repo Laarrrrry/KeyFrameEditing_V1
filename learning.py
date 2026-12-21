@@ -9,6 +9,13 @@ from datetime import datetime, timezone
 from editing import number, require
 
 
+def readonly(path):
+    require(path.is_file(), f"History not found: {path}. Select an existing SQLite history")
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
 def connect(path):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
@@ -94,6 +101,10 @@ def utc(value):
 def feedback(db, path):
     with path.open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f)) if path.suffix.lower() == ".csv" else json.load(f)
+    return import_feedback(db, rows)
+
+
+def import_feedback(db, rows):
     if isinstance(rows, dict):
         rows = [rows]
     require(isinstance(rows, list) and rows, "Expected feedback rows")
