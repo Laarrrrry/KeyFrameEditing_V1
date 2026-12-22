@@ -35,6 +35,18 @@ class StoryTests(unittest.TestCase):
     def check(self,plan):
         return self.studio.handle("/story",dict(index=0,plan=plan))["plan"]
 
+    def test_duration_limits_allow_timeline_edits_before_validation(self):
+        self.studio.profile.update(min_seconds=4,max_seconds=5)
+        data=dict(index=0,settings=dict(arrangement="manual"))
+        response=self.studio.handle("/draft",data)
+        self.assertIn("campaign requires 4–5s",response["duration_warning"])
+        plan=response["plan"]
+        self.assertEqual(len(plan["segments"]),1)
+        with self.assertRaisesRegex(ValueError,"Clip outside duration limits"):
+            self.check(plan)
+        plan["segments"][0]["end"]=plan["segments"][0]["start"]+5
+        self.assertEqual(self.check(plan)["duration"],5)
+
     def test_occurrences_and_conflicts(self):
         plan = self.draft()
         segments = plan["segments"]

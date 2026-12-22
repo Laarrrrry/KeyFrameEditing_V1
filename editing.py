@@ -388,10 +388,12 @@ def validate_asset(folder, a):
     return dict(a, path=str(path), duration=length)
 
 
-def plan(clip, timed, rules, profile, overlays, library):
+def plan(clip, timed, rules, profile, overlays, library, *, check_duration=True):
     start, end = clip["start"], clip["end"]
     duration = round(end - start, 6)
-    require(profile["min_seconds"] <= duration <= profile["max_seconds"], "Clip outside duration limits")
+    if check_duration:
+        require(profile["min_seconds"] <= duration <= profile["max_seconds"],
+                f"Clip outside duration limits ({duration:g}s, campaign requires {profile['min_seconds']:g}–{profile['max_seconds']:g}s)")
     words = [(a, b, t) for a, b, t in timed if a < end and b > start]
     captions = [(round(max(a-start, 0), 6), round(min(b, end)-start, 6), t) for a,b,t in words]
     review = list(rules.get("manual_review", [])) + list(rules.get("submission_requirements", []))

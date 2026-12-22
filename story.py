@@ -247,7 +247,7 @@ def approval(plan):
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 
-def build(data,s,rules,platform,profile,library,footage,plan=None):
+def build(data,s,rules,platform,profile,library,footage,plan=None,*,check_duration=True):
     """Compile only validated decisions. Never execute saved paths, graphs or commands."""
     clip = data["highlight"]
     stamp = identity(data,rules,platform)
@@ -259,7 +259,8 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
             and plan["identity"] == stamp,"Plan belongs to different analysis, transcript or campaign")
     segments = plan["segments"]
     d = timeline(segments,data["window"],s)
-    require(s["minimum"] <= d <= s["maximum"],"Outside format duration limits")
+    if check_duration:
+        require(s["minimum"] <= d <= s["maximum"],"Outside format duration limits")
     for seg in segments:
         strength = seg.get("accent",0)
         require(type(strength) is int and 0 <= strength <= s["segment_accent"] and
@@ -316,7 +317,7 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
                  end=x["output_start"]+min(e["end"],x["end"])-x["start"])
             for e in clip.get("audio_events",[]) for x in segments if e["start"]<x["end"] and e["end"]>x["start"]]
     flat = dict(start=0,end=d,peak=peaks[-1],peak_type=clip["peak_type"],signals=signals,audio_events=hits)
-    _,notes,presets = editing.plan(flat,raw,rules,profile,editing.overlay_lines(rules),library)
+    _,notes,presets = editing.plan(flat,raw,rules,profile,editing.overlay_lines(rules),library,check_duration=check_duration)
     if not data["candidate"]:
         notes.append("Legacy context only. No narrative evidence")
     if not raw:

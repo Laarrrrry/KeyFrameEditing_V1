@@ -378,7 +378,7 @@ async function generate(item){
     stories.set(draftKey(),response);review().edited=false;
     activePage="Sequence";renderTracks();
     $("#screen").pause();$("#screen").hidden=true;
-    result.textContent="Local proposal ready · review cuts and timing";
+    result.textContent=response.duration_warning||"Local proposal ready · review cuts and timing";
     if(mode.value==="ai"&&info.scopes.includes("story")){
       p.settings.arrangement="AI";
       delete p.prediction.proposal;

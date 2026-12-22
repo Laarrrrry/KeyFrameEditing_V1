@@ -132,6 +132,15 @@ def store(record):
     tmp=path.with_suffix("."+uuid4().hex)
     tmp.write_text(json.dumps(record,ensure_ascii=False,allow_nan=False,indent=2))
     tmp.replace(path)
+    # Optional per-launch receipt. Standalone sessions only write their native project.
+    if directory := os.environ.get("KEYFRAME_SAVE_RECEIPTS"):
+        try:
+            receipt = Path(directory) / (str(time.time_ns()) + "-" + uuid4().hex)
+            receipt.write_text(json.dumps(dict(path=str(path), record=record)))
+            receipt.rename(receipt.with_suffix(".json"))
+        except OSError as error:
+            import warnings
+            warnings.warn(f"Could not report saved project: {error}")
 
 
 def export(studio,data):

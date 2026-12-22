@@ -203,7 +203,8 @@ def reports(directory):
 def select_report(previous=None):
     while True:
         i = menu("Keyframe analysis report", ["Enter HTML or JSON file path", "Browse a directory for HTML",
-                                            *([f"Reuse {previous}"] if previous else [])])
+                                            *([f"Reuse {previous}"] if previous else [])],
+                 3 if previous and os.environ.get("KEYFRAME_ANALYSIS") else None)
         if not i:
             return
         if i == 2:
@@ -271,7 +272,7 @@ def select(job, key, previous=None):
         folder = job["analysis"].parent
         candidates = [p.parent for p in (folder/"extraction.json", *sorted(folder.glob("*/extraction.json")))
                       if p.is_file()]
-        value = pick_path("Matching extraction directory", candidates, current or previous)
+        value = pick_path("Matching extraction directory", candidates, previous if os.environ.get("KEYFRAME_INPUT") and previous else current or previous)
         editing.require(not value or (value/"extraction.json").is_file(), "Choose the folder containing extraction.json")
     elif key == "campaign":
         paths = campaigns()
@@ -386,6 +387,14 @@ def save_preset(job, last=False):
     temp = LOCAL / (uuid4().hex + ".tmp")
     temp.write_text(shlex.join(arguments(job)) + "\n")
     temp.replace(path)
+    if directory := os.environ.get("KEYFRAME_SAVE_RECEIPTS"):
+        try:
+            snapshot = Path(directory) / (path.stem + "-" + uuid4().hex + ".args")
+            tmp = snapshot.with_suffix(".tmp")
+            tmp.write_bytes(path.read_bytes())
+            tmp.replace(snapshot)
+        except OSError as error:
+            warnings.warn(f"Could not report saved preset: {error}")
     if not last:
         print(f"Saved {path}")
 
@@ -493,7 +502,7 @@ def review(job):
 
 
 def configure(mode, preview=False):
-    job = dict(command=mode, output=ROOT/"output", ranks=[1])
+    job = dict(command=mode, output=Path(os.environ.get("KEYFRAME_OUTPUT", ROOT/"output")), ranks=[1])
     keys = ["analysis", "input", "campaign", "platform", "ranks"]
     if not preview:
         keys.append("db")
@@ -503,10 +512,13 @@ def configure(mode, preview=False):
     except main.ERRORS + (SystemExit,) as error:
         error_message(error)
         previous = {}
+    for key in ("analysis", "input"):
+        if value := os.environ.get("KEYFRAME_" + key.upper()):
+            previous[key] = Path(value)
     step = 0
     while step < len(keys):
         key = keys[step]
-        if key == "input" and editing.extraction(job["analysis"]):
+        if key == "input" and editing.extraction(job["analysis"]) and not os.environ.get("KEYFRAME_INPUT"):
             step += 1
             continue
         try:
@@ -516,7 +528,7 @@ def configure(mode, preview=False):
                 return
             else:
                 step -= 1
-                if step == 1 and editing.extraction(job["analysis"]):
+                if step == 1 and editing.extraction(job["analysis"]) and not os.environ.get("KEYFRAME_INPUT"):
                     step -= 1
         except main.ERRORS as error:
             error_message(error)
@@ -540,7 +552,8 @@ def visual_styles(workspace="visual"):
         return
     paths = sorted(LOCAL.glob("*.args"), key=lambda p: p.stat().st_mtime, reverse=True)
     i = menu("Style editor · choose preview material",
-             [*(f"Session · {p.stem}" for p in paths), "Select a report and ranks", "Motion sample"], 1)
+             [*(f"Session · {p.stem}" for p in paths), "Select a report and ranks", "Motion sample"],
+             len(paths)+1 if os.environ.get("KEYFRAME_ANALYSIS") else 1)
     if i == len(paths)+1:
         configure("edit", preview=workspace)
     elif i:

@@ -220,7 +220,8 @@ class Studio:
                       segments=narrative.propose(context,settings,item,samples))
             if not data.get("aiProposal"):
                 plan["editorial"]=narrative.opening_card(item,settings,plan["segments"])
-        cfg,lines,_ = story.build(context,settings,self.rules,self.args.platform,self.profile,self.audio,self.footage,plan)
+        editable_draft = route in ("/draft","/propose")
+        cfg,lines,_ = story.build(context,settings,self.rules,self.args.platform,self.profile,self.audio,self.footage,plan,check_duration=not editable_draft)
         plan=cfg["story"]
         if data.get("refs") and any(data["refs"].values()):
             with closing(learning.connect(self.args.db)) as db:
@@ -234,7 +235,7 @@ class Studio:
                     for rule in version["rules"]:
                         if not any(all(e.get(k)==v for k,v in rule.items()) for e in plan["events"]):
                             plan["events"].append(dict(rule,template=True))
-                    cfg,lines,_=story.build(context,settings,self.rules,self.args.platform,self.profile,self.audio,self.footage,plan)
+                    cfg,lines,_=story.build(context,settings,self.rules,self.args.platform,self.profile,self.audio,self.footage,plan,check_duration=not editable_draft)
                 if previous.get("story",{}).get("id")!=data["refs"].get("story"):
                     plan.pop("approved_story",None)
         plan["source_video"]=str(self.video)
@@ -242,7 +243,16 @@ class Studio:
         if route=="/propose":
             plan["assessment"]=f"Local proposal · {len(samples)} matching examples · check inferred roles against the source"
         if route not in ("/movie","/quality","/audio","/region","/quick"):
-            return dict(plan=cfg["story"],context=context)
+            response = dict(plan=plan,context=context)
+            if editable_draft:
+                duration = plan["duration"]
+                limits = [("campaign", self.profile["min_seconds"], self.profile["max_seconds"]),
+                          ("format", settings["minimum"], settings["maximum"])]
+                issues = [f"{kind} requires {low:g}–{high:g}s" for kind,low,high in limits
+                          if not low <= round(duration,6) <= high]
+                if issues:
+                    response["duration_warning"] = f"Final story is {duration:.2f}s. Adjust the timeline before validating ({', '.join(issues)})."
+            return response
         cfg.update(profile=self.profile if route=="/quality" else dict(self.profile,width=540),preset="preview")
         dest=None
         if self.project:
@@ -333,7 +343,7 @@ class Studio:
                     *(["-vn"] if data.get("audio") else ["-vf","scale=640:-2","-c:v",self.encoder]),
                     "-c:a","aac","video.mp4"],cwd=tmp,check=True,timeout=90)
                 return (Path(tmp)/"video.mp4").read_bytes()
-        if route in ("/quick","/propose","/story","/suggest","/movie","/audio","/quality","/region"):
+        if route in ("/quick","/draft","/propose","/story","/suggest","/movie","/audio","/quality","/region"):
             return self.story_request(route,data)
         if route == "/state":
             try:
@@ -435,9 +445,13 @@ def studio_server(port=None, default=8765):
         return server
 
 
-def serve(args, port=None, sample=False):
+def serve(args, port=None, sample=False, project=None):
     with TemporaryDirectory() as tmp:
         studio = Studio(args, Path(tmp), sample)
+        if project is not None:
+            require(studio.identity(studio.contexts[0]) == project["plan"]["identity"],
+                    "Analysis, source transcript or campaign changed")
+            studio.project = project
         workspace = studio.info["workspace"]
         with studio_server(port, PORTS.get(workspace, PORTS["visual"])) as server:
             server.files = site_files(workspace)

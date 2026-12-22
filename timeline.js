@@ -59,7 +59,8 @@ async function runStory(mode,card,imported) {
   try {
     const settings=currentPlan()?.settings||draft;
     const data={index,settings,plan,card,destination:info.ai,stage,refs:mode!=="import"&&Object.keys(refs).length?refs:null};
-    const response=await api(mode==="suggest"?"suggest":"story",data);
+    const route=mode==="new"&&stage==="story"?"draft":mode==="suggest"?"suggest":"story";
+    const response=await api(route,data);
     if(mode==="suggest"&&!confirm(response.plan.assessment+"\n\nAccept proposed changes?")) return;
     if(mode==="import") {
       const versions=response.plan.formats||{};
@@ -71,7 +72,7 @@ async function runStory(mode,card,imported) {
     renderTracks();
     $("#screen").hidden=true;
     $("#screen").pause();
-    result.textContent="Validated · review the sequence before publishing";
+    result.textContent=response.duration_warning||"Validated · review the sequence before publishing";
     if(["movie","audio","quality","region"].includes(mode)) {
       result.textContent="Rendering preview…";
       blobTo($("#screen"),await renderProgress(mode,{index,plan:response.plan,at:mode==="region"?regionAt:0},result));
