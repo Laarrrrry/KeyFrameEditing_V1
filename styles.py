@@ -26,9 +26,9 @@ CONTROLS = {
         "caption_y": ("Vertical position", 68, 10, 90),
     },
     "Framing": {
-        "layout": ("Layout", "blur", ["fit", "blur", "fill", "split"]),
+        "layout": ("Layout", "blur", ["fit", "blur", "fill", "split", "pip"]),
         "ratio": ("Source crop", "original", ["original", "16:9", "4:3", "1:1", "4:5", "9:16"]),
-        "zoom": ("Zoom", 100, 100, 200),
+        "zoom": ("Zoom", 100, 100, 500),
         "x": ("Horizontal focus", 50, 0, 100),
         "y": ("Vertical focus", 50, 0, 100),
         "inset": ("Outer padding", 0, 0, 72),
@@ -220,7 +220,7 @@ def save(name, settings, enabled, previous=None):
 
 
 def selected(name):
-    items = library() if name == "auto" else [load(name)]
+    items = [load(name)]
     active = [s for s in items if s["enabled"]]
     require(active, f"No enabled style for '{name}'. Enable one in the style editor.")
     return active
@@ -237,7 +237,7 @@ def treatment(s, rules, clip, presets, footage, split=None):
     require(s["captions"] or not rules.get("required_captions"), "Campaign requires captions")
     if "captions" in blocked:
         require(not s["captions"], "Turn off captions for this campaign")
-    effects = {s["layout"]}
+    effects = {"split" if s["layout"]=="pip" else s["layout"]}
     if s["punch"] or s["accent"]:
         effects.add("accent")
     if s["brightness"] or s["temperature"] or s["contrast"] != 100 or s["saturation"] != 100 or s["accent"]:
@@ -255,7 +255,7 @@ def treatment(s, rules, clip, presets, footage, split=None):
     result = dict(layout=s["layout"], peak_at=round(clip["peak"]-clip["start"], 6), overlays=lines)
     require(not split or (s["layout"] == "split" and s["footage"] == split),
             "Remove --split or choose a style using that footage")
-    if s["layout"] == "split":
+    if s["layout"] in ("split","pip"):
         require(s["footage"] in footage, "Select available split footage allowed by this campaign and platform")
         result["footage"] = footage[s["footage"]]
         require(allowed_category(result["footage"],s),"Footage category excluded by format")

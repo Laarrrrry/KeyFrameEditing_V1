@@ -1,6 +1,6 @@
 # KeyFrameEditing V1
 
-Render selected KeyframeAnalysis_V1 highlights for TikTok, Instagram Reels and YouTube Shorts. Train with controlled edits, publish manually and use measured net returns to choose later edits. Runs locally on CPU.
+Render selected KeyframeAnalysis_V1 highlights for TikTok, Instagram Reels and YouTube Shorts. Build reusable formats and compare published results. Runs locally on CPU.
 
 ## Install
 
@@ -18,26 +18,74 @@ python -m unittest -v
 
 ## Interactive workflow
 
-Activate the environment and run `python command_builder.py`. Press Enter for a displayed default, 0 to go back in a menu, or `/back` at a text prompt. Enter paths with spaces directly. Relative paths start in your terminal's working directory and `~` expands to your home directory.
+Run `python command_builder.py` from the repository. The first five options open Story Studio, Visual Studio, Composition Studio, Format Library and Analytics & Insights. Each studio runs its own private website. The default ports are Story 8766, Visual 8765 and Composition 8767. Open the full private link printed in the terminal. A busy default port switches to a free one. To keep all three running, start Command Builder in three terminals and choose the same session in each. For remote access, run each printed SSH tunnel separately. Save changes before stopping a site with Ctrl+C.
 
-1. Choose **Create edited clips** or **Train editing system**. For training, create a fresh SQLite history or continue an existing one. Both modes start from ranked reports. Training renders controlled variants, publication feedback supplies rewards, and editing uses the selected history.
-2. Select a report by path, directory or previous selection. Supply any missing companion JSON and extraction directory. Choose a campaign and one permitted platform, then enter ranks separated by spaces. Each rank produces one edit or the chosen number of training variants.
-3. **Modify settings** changes individual inputs, output, history, library and split footage. Advanced settings include account, country, seed and the companion JSON for HTML. **Save campaign copy** lets you adjust duration limits, width, caption requirements, audio permissions and prohibited edits in a new `.keyframe/campaigns/` JSON file. Follow the actual campaign terms. Changed rules have separate learning histories. The builder defaults to the repository's `output/` and `editing.sqlite`.
-4. **Save preset** stores the CLI arguments in Git-ignored `.keyframe/*.args`. Open **Campaigns and presets** to reload them. **Reuse previous session** restores the last printed or launched edit or training job separately. The builder remembers absolute input paths. Reselect moved files and save again after relocating them.
-5. **Print command only** validates and prints a shell-quoted command without rendering. **Execute** checks the plan, shows the planned edits and asks for confirmation. Commands run in the current Python environment with normal progress, errors and Ctrl+C. The CLI remains independent of the menu.
+For a quick demo, run each command in its own terminal.
 
-Use **Provide publication feedback** to pick a registered clip and enter real measurements or import CSV/JSON. Review the reward preview before confirming a write. Generated feedback files stay in `.keyframe/`, including print-only drafts. **Evaluate results** runs read-only `status`. **Inspect training data** shows registered clips, missing exports, feedback, and report tags. The builder discovers local histories, campaigns in `campaigns/` or the private directory, and performance files in the private `reports/` directory. Custom paths also work.
+```bash
+python style_editor.py --demo --workspace story
+python style_editor.py --demo --workspace visual
+python style_editor.py --demo --workspace composition
+```
+
+Drafts stay in their own browser tabs. Transfer a story to Composition using **Save JSON** and **Import plan** or load a saved example from **Format Library** on the same clip. Apply your saved Visual version there. Use the same SQLite history throughout. Option 6 prepares exports and option 11 configures AI. AI is optional.
+
+1. Choose **Story Studio** and select a report or saved session. Check the candidate, original highlight, signal buttons and source transcript. The source player loads up to 24 seconds at a time. Use the slider below it to seek through the whole recording. **Audio only** switches source playback at the current position. Frame steps use the 30 fps editing clock. Decoding and seeking precision depend on the browser.
+2. Review **Story format**. Accept a suggestion or choose another version to propose a sequence. If the library is empty, use **Settings** to choose a structure, timing, tone and repeat limits. Set commentary mode under **Commentary**. Choose **Create or manage formats**, name your Story version, add principles and save. Click **Generate from selected format**. Use the library's **Apply selection** to keep existing cuts while changing format settings.
+3. Inspect the source and arranged story as described below. **Audio** plays the arranged soundtrack, **Preview all** renders the entire 540-wide draft and **Full quality** uses campaign resolution. Choose **Approve Story & Continue** to validate and save to this history. Clear **Use as an approved example** to exclude it from future guidance. No rating is required. Use **Save draft JSON** for a portable validated plan.
+4. Open **Visual Studio** from Command Builder. Work on sample footage or the selected clip. Try fit, blur, fill, stacked split or picture-in-picture (pip). Adjust zoom and focus for facecam or gameplay. The campaign sets output resolution. Preview five seconds around different source positions. Save a Visual version in Format Library. The separate **Save style** control maintains compatibility with earlier whole-style files.
+5. Open **Composition Studio** and load your approved story. Select specific component versions and **Apply selection**. In the final-order transcript, search by phrase, filter by segment, click words or Shift-click a range, then apply a palette or custom color. Reset color removes emphasis. **Add effect** uses the selection start and duration. Pick a word, card, marker, signal, role, occurrence or output zero, then adjust edge, offset, duration and level. Preview the region, then the full composition.
+6. Save a Composition version. Role-linked actions are reusable rules and apply when a matching unique role exists. Occurrence-specific actions stay with that clip. Approve the finished composition as an example. Story changes invalidate narrative approval. Recheck cuts and approve again before approving the composition.
+7. Select the three components and save a Combined version with audience, objective, campaign and change notes. Record significant clip-specific differences on the timeline. Review and **Save JSON**. The browser download must be accessible on the editing machine. Choose **Export edited clips → Review → 7** to load the plan with the same report, candidate, platform and campaign. Execute and review the compliance report. Publish manually.
+8. Record results under **Analytics & Insights**. Filter and compare versions, inspect retention and optionally ask for advice. To iterate, select the original combination, change just the intended component selection, choose the old combined version as parent and save a new version with a reason.
+
+### Assisted story review
+
+A format describes the whole story. Hook, context, buildup, payoff and reaction are roles within a story. You can give two occurrences of the same footage different roles, markers and downstream effects.
+
+- **Algorithm only** compares terms in the source transcript, signals and metadata with active, eligible format versions and approved examples from other videos. Weak or tied evidence can leave the clip unclassified. The ranking is a heuristic. Similar language does not establish narrative meaning.
+- **Manual** skips classification. Pick a format yourself. For a single initial highlight choose Manual structure. Remove or replace it as you mark the story. The initial sequence shown before selection is a working draft.
+- **AI assisted** requires an enabled Story provider in Python AI settings. Click **Ask AI to classify** to request a semantic comparison. Choosing a version creates a local proposal first. You can then authorize a separate AI proposal and review it before accepting. The AI receives evidence and text, without raw video. Review causality and wording yourself.
+- Local proposals use the chosen structure, timing limits, candidate boundaries and similar approved examples. The hook brief can favor matching transcript cues. Select **Payoff preview** under Opening, allow payoff preview and set Extra plays to at least one for a repeated hook. Buildup and reaction can split a lead-in or ending. Verify these inferred roles. **Opening card** supplies optional reusable wording for mixed or AI commentary. Free-form creative instructions receive fuller interpretation through AI. You control new versions and approval of any suggested principles.
+
+Click a transcript cue to seek or Shift-click through the last cue of a range. Available word or cue boundaries set the marks. Alternatively use **Mark start**, **Mark end**, then a role button. Assigning appends an occurrence. It preserves all existing segments. Gray track space shows unused time. Select a segment to inspect, play, reorder or reset an edge to the playhead. Drag either end of its source bar to trim. Use **Zoom at playhead** for short cuts. Browse the entire recording, but keep exported cuts within the candidate window shown under evidence and retain the highlight peak.
+
+Use **Validate** after changing cuts to rebuild the output clock and check attached commentary, dialogue and composition events. Resolve conflicts before confirming timing. To pick up a completed story, open the same rank and history. In Visual Studio use **Format Library → Preview story with current look**. In Composition Studio use **Format Library → Load clip**. These sites run independently.
+
+**Review metrics** counts the first saved Story review per source video, grouped by the final format version. Classification acceptance uses only reviews with a suggestion. Narrative changes compare proposed role order, times, transitions and commentary with the final plan. Time is elapsed session time, including pauses. Counts are descriptive, separate from publication results and never tune a format. Use unseen recordings to judge improvements.
+
+### Library and approvals
+
+The selected history holds version snapshots in `formats`, whole-clip examples in `examples`, render configurations in `plans`, and publication measurements in `metrics`. A format has a family ID, version ID, parent and explicit version number. Selecting a parent and saving with a new name records a rename in that version. Duplicate starts another family. Restore creates a version from the earlier snapshot. Archive hides a version from normal selection. Use the parent selector to restore visibility. Compare the parent with the selection. Export the library for a JSON backup including examples. Import into a clean history to restore it. Preserve media, reports, campaigns, fonts and assets separately.
+
+Drafts live in the browser by candidate and selected versions until saved. Use the examples list to inspect, reclassify, exclude or load a saved clip after selecting its original source. AI requests can include up to three active examples of the exact selected version, prioritized by category, tone and audience. This is prompt guidance. No model weights change. Ask about recurring principles from the library and copy only the instructions you approve into a new version. AI proposals require explicit acceptance. Historical results never drive rendering.
+
+### Publication measurements
+
+Select a registered render, enter the platform post ID, ISO publication and collection dates, observation window, metric scope and source. Use a consistent timezone. Use `overall` for whole-video metrics. Enter a country-specific scope only for measurements actually reported for that population. Target country, observed country and audience share are separate fields. Keep definitions and units consistent. Leave unavailable measurements blank. Use seconds for watch duration, percentages on a 0–100 scale and consistent currency for revenue. Retention accepts space-separated `seconds=percentage` pairs.
+
+Use this header for CSV imports. Only the first seven columns are required. The variant ID is the export directory ID. Imports are transactional. Each distinct collection time, period and audience scope may be recorded once per render. Keep raw platform exports.
+
+```csv
+variant_id,video,published,measured,period,audience,source,definition,category,creator,observed_country,demographics,traffic,retention,notes,views,impressions,watch_seconds,viewed_pct,completion_pct,likes,comments,shares,saves,followers,engagement_pct,audience_pct,revenue
+```
+
+The comparison uses the latest snapshot per post within comparable groups. The table shows mean, median and available count. Expand a publication to see retention samples against roles, captions and composition events. Filters use exact case-insensitive values and inclusive publication dates. Compare similar duration, creator, niche and posting conditions. Audience share alone cannot establish subgroup performance. Sparse observations and viral outliers limit inference. The on-demand advisor receives filtered summaries and up to 30 supporting rows. Save its response as a note if useful. Check its claims against the table. No automatic platform collection, publishing or causal inference is provided.
+
+### Upgrade existing histories
+
+Back up each database using the [operator guide](OPERATOR_GUIDE.md#back-up-before-a-large-import). Run `python main.py --db path/to/history.sqlite migrate` with the original export directories accessible. This adds missing snapshots, imports exact fingerprint matches as components and leaves original records in place. Legacy single interventions remain unassigned. A prior style does not establish that a combined format or a creative example was approved. The old `train`, `--variants`, automatic style choice and MABWiser dependency have been retired. Use explicit selections and save new edit presets for old training jobs. Baseline is the default.
 
 ## Visual style editor
 
-Select **10 · Visual style editor** in `python command_builder.py`. Pick your last session, a saved preset, a report and one or more ranks, or the temporary motion sample. From an edit or train job, **Review → 6** opens the selected clips directly. The studio uses that job's source, campaign, platform and asset library. It never publishes, registers a training sample or writes into the output directory.
+Select **2 · Visual Studio** in `python command_builder.py`. Pick your last session, a saved preset, a report and one or more ranks, or the temporary motion sample. From an edit job, **Review → 6** lets you choose a site for the selected clips. The studio uses that job's source, campaign, platform and asset library. It never publishes, registers a training sample or writes into the output directory.
 
 You can also start it directly on the Linux laptop.
 
 ```bash
 source .venv/bin/activate
 python style_editor.py                         # Last edit, or a motion sample on a fresh install
-python style_editor.py --session .keyframe/last-train.args
+python style_editor.py --session .keyframe/last-edit.args
 python style_editor.py --demo --port 8766      # Use another port if 8765 is busy
 ```
 
@@ -52,29 +100,10 @@ Leave the tunnel open. A quiet terminal is normal. Open the full URL from the fi
 ### Design, preview and approve
 
 1. Start with **Studio clean**, **Impact**, **Split focus**, **Editorial**, a saved style, or **+**. Each starting point is an editable draft. Choose a rank under **Preview source** if the session has several.
-2. Adjust the inspector. **Captions** controls available timed text. **Framing** crops and positions the source, controls padding, border and blur, or places a licensed gameplay panel above or below the main image. The final canvas stays 9:16. **Color** sets the grade. **Peak effect** sets the punch-in and color boost at the analyzer's peak. **Audio** lets you combine an eligible music bed and sound effect, adjust their levels relative to manifest volume, duck the bed under speech and fade out. **Branding** positions and sizes the campaign text and lets you add a short watermark within the combined three-line limit. The campaign’s required wording is preserved.
+2. Adjust the inspector. **Captions** controls available timed text. **Framing** crops and positions the source, controls padding, border and blur, or places a licensed gameplay panel above or below the main image. The final canvas stays 9:16. **Color** sets the grade. In Composition Studio settings, **Peak effect** sets the punch-in and color boost at the analyzer's peak. **Audio** lets you combine an eligible music bed and sound effect, adjust their levels relative to manifest volume, duck the bed under speech and fade out. Back in Visual Studio, **Branding** positions and sizes the campaign text and lets you add a short watermark within the combined three-line limit. The campaign’s required wording is preserved.
 3. Scrub the timeline or click the diamond to jump to the peak. **Guides** are a composition aid and never appear in exports. **Compare** shows another starting point or saved style at the same timestamp. **Preview 5s** renders a temporary H.264/AAC sample with FFmpeg. Near the end it backs up to fit the sample, or uses the whole clip if shorter. Playback needs an MP4-capable browser. Stills use the same filters at reduced display resolution. Check faces, text wrapping, brand visibility and audio before publishing. Linux font availability affects rendering.
-4. **Save style** with a short name such as `gaming_clean`. Turn on **Enable for editing and training** to make it selectable. Keep unfinished designs disabled. **Manage style** changes availability. **Duplicate** creates a separate design. Editing and saving a style increments its version. **Version history** loads earlier settings as a draft. Saving a restored draft creates a new revision. Undo and redo work within the current draft.
-5. Close the studio with Ctrl+C, then choose **Review → 5 · Choose visual style** on your edit or training job. Select a name, **Auto** or the original built-in presets. A saved job references the current enabled version by name. If you update a style, review the job again before running it.
-
-Private style files are created on first save in `../KeyFrameEditing-private/styles/<name>.json`. Each export includes a snapshot in editing_config.json. The existing feedback and status commands identify style choices by name, version and a settings fingerprint. Adjusting a design starts a separate reward history. Disabling and enabling an unchanged style preserves its history.
-
-### Direct style commands
-
-After enabling your styles, replace the paths and example terms with your own.
-
-```bash
-common=(--analysis "/path/to/highlights.html" --input "/path/to/extraction"
-        --campaign examples/campaign.json --platform youtube_shorts --ranks 3)
-
-python main.py --db editing.sqlite edit "${common[@]}" --style gaming_clean
-python main.py --db editing.sqlite train "${common[@]}" --style auto --variants 2
-python main.py --db editing.sqlite edit "${common[@]}" --style auto
-```
-
-- Omit `--style` for the original built-in presets. A named style fixes the complete treatment. `--style auto` uses the existing adaptive selection policy over enabled, compatible styles only. With little feedback selection is random. Rewards apply to the entire style.
-- Training with styles defaults to up to five compatible designs per rank. Use `--variants 1` for one randomized choice, or specify how many to compare. Requesting two requires two compatible designs. Explicit counts above the available number fail.
-- Source cues, campaign restrictions, split permissions, license declarations and audio event tags still apply. A style with unavailable media is excluded from auto selection. An invalid named style or empty eligible set stops the job. Styles store asset IDs. Use the same library on each run and change IDs if the underlying media changes. Split styles select their own footage. Omit `--split` unless it matches the style.
+4. **Save style** with a short name such as `gaming_clean`. Turn on **Enable for editing** to make it selectable. Keep unfinished designs disabled. **Manage style** changes availability. **Duplicate** creates a separate design. Editing and saving a style increments its version. **Version history** loads earlier settings as a draft. Saving a restored draft creates a new revision. Undo and redo work within the current draft.
+5. Select an enabled legacy style with **Review → 5** or use `--style NAME`. Saved styles remain in the sibling private styles directory. Exports preserve the effective settings.
 
 ## Private library and migration
 
@@ -138,14 +167,14 @@ Direct `--analysis /path/to/highlights.json` still works for tagged and older un
 
 ## Story plans
 
-Open **Review → 6** in the Python command builder. Choose a style and set **Story**, **Emphasis** and **Commentary** in the inspector. The original viewer previews the source trim. **Story plan** opens the assembled sequence. **New from style** rebuilds it from the inspector and replaces that clip's draft. Save a reusable style separately from a clip's plan.
+Open **Review → 6 → Story Studio** in the Python command builder. Set structure in **Settings** and edit cards in **Commentary**. **Rebuild from settings** replaces the current sequence. Adjust emphasis in Composition Studio. Save a reusable style separately from a clip's plan.
 
 * Expand the evidence to see source seconds, transcript precision, speakers, missing inputs and detected roles. Numeric ranks still select the original highlights. The builder also lists transcript-only IDs. Paste an entire ID in place of a rank. They keep their original null rank.
 * **Legacy** keeps the original trim. **Chronological** uses the suggested trim. **Story** looks for an earlier hook, related context and a resolution near the anchor. **Preview** can repeat the payoff opening when both preview and repeat are allowed. **Direct** starts near the anchor. **Manual** starts from the original. **AI** starts with a deterministic story until you request a proposal.
 * Add, move, duplicate or remove occurrences. Start and end on a segment are half-open source seconds. Keep the anchor inside a segment. Source edits stay inside the analysis window, or up to 30 seconds either side of a legacy trim. The output clock accumulates whole 30 fps frames. A fade uses the start of the incoming segment and adds no time. Segment accent affects the primary source before compositing. The peak effect applies to the assembled frame.
 * Dialogue follows each occurrence. Use the text field for corrections and line breaks. Under **Appearance and word colors**, select a phrase, choose a color and apply it. Text and timing corrections drop automatic word tracking for that line. An unsplittable cue can exceed the word target. Its original timing takes precedence. Automatic emphasis uses keywords, punctuation and repeated words for importance. Polarity comes from manual or model choices.
-* Commentary, explicit timing corrections and cues use output seconds. After a cut change, check their placement before choosing **Confirm output timing**. Restore or clear orphaned dialogue corrections. Revalidate to refresh dialogue and segment output times. Check safe areas and line wrapping in **Preview all**, especially with large fonts. Collision checks compare time and vertical positions and cannot measure the final glyphs.
-* Asset matching uses the existing permission checks, event labels, category, genre, mood and intensity. Select split layout to enable supplementary footage. Leave an asset empty and enable matching for automatic selection. Comma-separated footage categories restrict choices. The plan supports one ducked music bed, one sound effect and one split video. Use output cues for their timing. Outside the footage interval the secondary panel shows the background.
+* Commentary, explicit timing corrections and cues use output seconds. Attach a card to a segment to retain its offset when reordering. After a cut change, check their placement before choosing **Confirm output timing**. Restore or clear orphaned dialogue corrections. Revalidate to refresh dialogue and segment output times. Check safe areas and line wrapping in **Preview all**, especially with large fonts. Collision checks compare time and vertical positions and cannot measure the final glyphs.
+* Asset matching uses the existing permission checks, event labels, category, genre, mood and intensity. Select split layout to enable supplementary footage. Leave an asset empty and enable matching for automatic selection. Comma-separated footage categories restrict choices. The plan supports one ducked music bed, one sound effect asset with multiple timed hits and one secondary video. Use output cues for their timing. Outside the footage interval the secondary panel shows the background.
 * **Save JSON** downloads the validated plan. Keep it private because it includes dialogue. Use **Import** to resume. On a remote session, transfer the JSON back to the editing machine and use **Review → 7** in an edit job for the same single candidate. The saved style travels with the plan. Export rebuilds filters and rechecks the source, evidence, campaign, platform and library. Keep the media, fonts, asset files and FFmpeg version unchanged for repeatable results.
 
 Example with a single candidate and no external assets
@@ -165,8 +194,8 @@ Run `python command_builder.py` on the editing machine and choose **11 · AI set
 
 1. Choose **Configure or switch provider**. Pick a provider, enter the exact model ID and paste your key at the hidden prompt. Custom servers also ask for the API root. Each provider remembers its own connection. Changing a custom server address clears its previous saved key.
 2. Choose **Save and enable AI** or **Save with AI disabled**. **Test** sends a tiny JSON request when enabled. It can incur a charge and uses no clip data.
-3. Open or refresh Studio. Select **Story plan → Suggest**. Confirm the destination before sending. Use the AI arrangement for suggested cuts, mixed or AI commentary for cards and semantic coloring for emphasis. Lock approved cuts and cards. Existing dialogue corrections or commentary prevent AI rearrangement. **Rewrite** targets one unlocked card.
-4. **Disable AI** blocks all model calls, including requests from previously opened tabs. Refresh the browser to hide AI actions. Manual editing, automatic rules, saved plans and the existing rewards learner still work. Disabling keeps saved credentials. **Forget saved key** removes the current provider's key and disables AI.
+3. Open or refresh Studio. Select **Story → Suggest** or **Composition → Suggest**. Confirm the destination before sending. Use the AI arrangement for suggested cuts, mixed or AI commentary for cards and semantic coloring for emphasis. Lock approved cuts and cards. Existing dialogue corrections or commentary prevent AI rearrangement. **Rewrite** targets one unlocked card.
+4. **Choose AI workspaces** limits requests to one stage or advisor. **Disable AI** blocks all model calls, including requests from previously opened tabs. Refresh the browser to hide AI actions. Manual editing, automatic rules, saved plans and historical comparisons still work. Disabling keeps saved credentials. **Forget saved key** removes the current provider's key and disables AI.
 
 | Provider | Connection | Optional environment variable |
 |---|---|---|
@@ -188,7 +217,7 @@ The optional JSON `narrative` extension is joined by video, rank, highlight ID a
 
 Run `python -m unittest` locally. To include the real integration test set `KFE_REVIEW` to an upgraded HTML pair's HTML path, `KFE_LEGACY` to the corresponding tagged legacy report and `KFE_INPUT` to the matching extraction. Use reports from the same extraction with unchanged ranks and at least one extra candidate. Source media and transcripts stay outside the repository.
 
-## Direct editing and training
+## Direct editing
 
 Replace the paths and example campaign terms for your recording. All commands work without the builder.
 
@@ -199,15 +228,10 @@ analysis="/path/to/review/highlights.html"
 python main.py --db editing.sqlite edit --input "$source_dir" --analysis "$analysis" \
   --ranks 2 4 --campaign examples/campaign.json --platform tiktok --target-country US --account creator
 
-python main.py --db editing.sqlite train --input "$source_dir" --analysis "$analysis" \
-  --ranks 1 --campaign examples/campaign.json --platform youtube_shorts --target-country GB --variants 5
 ```
 
-Omit `--target-country` or use `--target-country any` for no geographic preference in train or edit. Exports and status show ANY and the learner skips the target country feature. Campaign eligibility and payout thresholds still apply to actual audience data.
+Rank defaults to 1. Pass multiple ranks to export one baseline or named treatment per highlight. Use a single rank for a saved plan. Put `--db` before the command and keep output and history outside extraction.
 
-Rank defaults to 1. Use `--ranks 1 3` for two separate highlights. Platform choices are `tiktok`, `instagram_reels`, `youtube_shorts`. Add `--seed 42` for repeatable randomization with unchanged inputs and history. Use `--output DIR` to change the output root. Use the **same** SQLite file for every command, e.g. `python main.py --db /path/history.sqlite status`. Default is ./editing.sqlite. Keep the database and output outside extraction folders.
-
-- Train defaults to baseline plus four distinct single changes. The available set depends on the evidence, campaign, aspect ratio and licensed assets. A request exceeding the legal set fails. Use `--variants 1` to randomize one assignment per clip. Edit chooses one automatically.
 - Two terminal bars show overall render time processed and the current render, weighted by video seconds. FFmpeg supplies timestamps at 0.5 s intervals. tqdm smooths speed and ETA. Loading and validation use phase labels. Redirect stderr for plain logs. stdout lists completed paths.
 - Each output/&lt;experiment&gt;/experiment.json holds the original candidate, source paths, campaign snapshot, seed, selection and planned IDs. A completed ID directory contains video.mp4, [editing_config.json](examples/editing_config.json), compliance.json and display.ass when needed. Staging prevents failed renders from appearing as completed videos. A failure stops that batch. Earlier validated folders remain usable. Reruns create new IDs.
 - The config records FFmpeg arguments, source offset, selected assets and effect timing. For a replay use the same binaries, fonts and unmodified media, copy display.ass into an empty working directory, and run the recorded argument list there with subprocess.run and check=True. Only run commands from trusted configs. Keep these files private.
@@ -216,20 +240,20 @@ Rank defaults to 1. Use `--ranks 1 3` for two separate highlights. Platform choi
 
 Place your authorized recording in `../KeyFrameEditing-private/assets/footage/gameplay.mp4`. In the private `assets.json`, edit the gameplay_01 entry with the actual license, commercial permission, campaign IDs, platforms and cost. Copy the entry with a distinct ID and path for each additional video.
 
-Append `--split gameplay_01` to train or edit. The selected footage stays fixed across all variants. The top half fits the full highlight. The bottom half center-crops the selected video to fill, starting at zero and looping muted when necessary. Captions and grades apply over the composite. Omit --split for a single video. Campaigns can prohibit split via prohibited_edits or limit IDs via allowed_asset_ids. Feedback asset_cost overrides the combined cost of footage and added audio.
+Append `--split gameplay_01` to edit. The top half fits the full highlight. The bottom half center-crops the selected video to fill, starting at zero and looping muted when necessary. Captions and grades apply over the composite. Omit --split for a single video. Campaigns can prohibit split via prohibited_edits or limit IDs via allowed_asset_ids. Feedback asset_cost overrides the combined cost of footage and added audio.
 
 ## Campaign and assets
 
-Required keys are campaign_id, allowed_platforms and eligible_countries. See the [example](examples/campaign.json) and the supported keys in [editing.py](editing.py). Unknown keys fail. The editor preserves the highlight interval. Built-in presets keep the full image. Custom fill, crop and zoom settings can cut off embedded gameplay or facecam. Time in the export equals source time minus highlight start, subject to frame and caption rounding. Audio windows use the midpoint of their overlap. Other cues use the analyzer's peak or matched content peak.
+Required keys are campaign_id, allowed_platforms and eligible_countries. See the [example](examples/campaign.json) and the supported keys in [editing.py](editing.py). Unknown keys fail. The baseline preserves the highlight interval. Built-in presets keep the full image. Custom fill, crop and zoom settings can cut off embedded gameplay or facecam. For the baseline, time in the export equals source time minus highlight start, subject to frame and caption rounding. Audio windows use the midpoint of their overlap. Other cues use the analyzer's peak or matched content peak.
 
 - Set width to 1080 (default) or 720. Output is vertical 9:16, 30 fps H.264, yuv420p, AAC stereo at 48 kHz, fast-start MP4. FFprobe checks the actual streams, durations, dimensions, size and bitrate. The product caps clips at 180 s and requires at least 3 s for Reels. Shorter campaign limits apply. Text margins vary by platform and are conservative design choices. Check previews after app changes. See [YouTube Shorts](https://support.google.com/youtube/answer/12779649), [encoding](https://support.google.com/youtube/answer/1722171), [TikTok](https://developers.tiktok.com/docs/en/content-posting-api-media-requirements) and [Meta Reels](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api?entity=request-23987686-ab559ffb-8e2c-4b0a-b43a-5737b6d2f672).
 - required_mentions and required_text are lists. watermark is a text string. Up to three short lines combined. required_watermark needs watermark. required_hashtags go in publication metadata for manual posting. required_captions needs usable cues. required_spoken_phrases checks complete cues. prohibited_words checks overlapping cues and overlays. Speech rules with missing evidence, visibility, prohibited_topics, protect_creator_reputation, submission_requirements and manual_review require human checks. Review every flagged video before release. Verify source rights and embedded audio separately.
 - prohibited_edits accepts split, music, sfx, accent (brief event contrast and saturation), gold (caption color), color, mono, warm, blur (background) and captions. The baseline uses fit, original audio and available captions. No automatic silence cuts, reordered speech or blind foreground crops.
 - [assets.json](examples/assets/assets.json) ships disabled with empty media directories. Add your authorized local audio, set commercial true, give license details, platforms, campaigns, positive volume up to 0.3 and per-use cost. Use stable unique IDs and change ID if the file or treatment changes. The campaign must opt in via allow_music or allow_sound_effects. Optionally restrict allowed_asset_ids. Rights declarations are trusted. A native platform library license may exclude embedded distribution.
-- Tag each track manually in assets.json. Use genre for musical style (ambient, hip-hop), mood for feel (calm, tense, playful, triumphant), intensity for energy (low, medium, high) and bpm for known tempo. Leave unknown tags out. These labels are saved with the selected asset. Learning compares track IDs.
+- Tag each track manually in assets.json. Use genre for musical style (ambient, hip-hop), mood for feel (calm, tense, playful, triumphant), intensity for energy (low, medium, high) and bpm for known tempo. Leave unknown tags out. These labels are saved with the selected asset.
 - Optional events lists match exact analyzer sound labels or metrics. SFX start on the matched event or the main peak and last up to 2 s. Music loops and ducks under source audio. An optional beat_seconds marker aligns a known beat to the event. No beat inference or bundled licensed tracks.
 
-## Publish and learn
+## Legacy payout feedback
 
 Publish selectively. Avoid near-duplicate uploads to the same audience. Randomize across comparable clips, balance posting times and accounts and log publication order. The [example CSV](examples/performance.csv) is synthetic. Replace its row with real data including the variant directory ID. JSON objects or arrays work too.
 
@@ -239,19 +263,16 @@ python main.py status
 ```
 
 - Required fields are variant_id, video_id (published post), published_at and measured_at with time zones. Use blank or null for unknowns. Use country percentages from 0 to 100 and fractions for completion and rewatch. Extra columns such as publication_order and rejection_reason are retained. One publication per variant and one variant per platform post. Reimport a **complete corrected row** with the same IDs and publication time. For a payout correction keep the original analytics collection time. Imports are transactional.
-- window_hours accepts 24, 72 (default) or 168. The training window runs from that age to 5% later. Earlier and late-only readings are stored but excluded. One current snapshot per publication. In-window measurements take priority. Keep raw exports if you need a time series.
+- window_hours accepts 24, 72 (default) or 168. The payout window runs from that age to 5% later. Earlier and late-only readings are stored but excluded. One current snapshot per publication. In-window measurements take priority. Keep raw exports if you need a time series.
 - Net equals actual payout less production, rendering and asset costs. Use one currency per campaign and enter explicit zeroes for free work. If actuals are absent, rejection earns zero gross. Otherwise approval rules, minimum eligible percentage and eligible views apply, then reported estimate or eligible views × rate / 1,000, capped per post. Verified eligible views take priority. Geography estimates require explicit eligible percentage, all eligible countries reported or a full distribution. Missing required inputs leave reward unknown.
-- Status summarizes all publications by rule version, platform, country and preset. Learning uses only the earliest publication per source interval under identical campaign rules, across platforms. SQLite persists the evidence. The next edit automatically replays corrected rows. At 12 usable intervals and three observations each for at least two available presets, MABWiser compares mean net. At 40 supported intervals it fits a shared linear contextual policy using creator, account, platform, target country, duration, score, vibes, sound confidence and signal ranks where present. 20% random exploration includes new presets. Before these gates assignment is random. These are initial heuristics. Sparse or biased data can mislead, and estimates may differ from final payouts. No demonstrated revenue lift.
+- Status summarizes legacy payout feedback by campaign, platform and preset.
 
-## Reuse and limits
+## Studio implementation and validation
 
-Each job targets one platform. Use separate commands for TikTok, Reels and Shorts. Ranks determine clip count and timing. Campaigns set duration limits and restrict captions, filters and licensed audio. The policy chooses among permitted presets. With built-in presets only split footage can be pinned by ID. A custom style can specify approved music and effects too. Story formats add manual controls and optional local suggestions. Reference-video training is unavailable. SQLite history and campaign rules are the learning state. Evaluation shows recorded metrics only. There are no separate model files, held-out scoring or subjective rating inputs. Status and feedback require an existing history.
-
-[FFmpeg and FFprobe](https://ffmpeg.org/legal.html) (LGPL 2.1+ or GPL depending on build), [libass](https://github.com/libass/libass) (ISC), [OpenH264](https://github.com/cisco/openh264/blob/master/LICENSE) (BSD-2-Clause) or [x264](https://code.videolan.org/videolan/x264) (GPL 2+ for the open-source build) handle media. The analyzer's rolling-caption logic uses [webvtt-py](https://github.com/glut23/webvtt-py) (MIT). [tqdm](https://github.com/tqdm/tqdm) (MPL 2.0 and MIT) handles progress. [MABWiser](https://github.com/fidelity/mabwiser) (Apache 2.0) and its [scikit-learn](https://github.com/scikit-learn/scikit-learn) dependency (BSD-3-Clause) handle learning. SQLite is public domain.
-
-[Clips AI](https://github.com/ClipsAI/clipsai) adds diarization for speaker crops. [Auto-Editor](https://github.com/WyattBlue/auto-editor) adds automatic cuts. Neither is needed for already ranked intervals. Smaller clipping apps informed the review only. MABWiser supports continuous returns and contextual policies. Binary Thompson sampling needs a different reward, and LinUCB requires tuning exploration to reward scale. Combinatorial optimization and a second online learner would add complexity before independent data exists.
-
-- shortcut: fit preserves the whole frame but can shrink gameplay, add tracking only with reliable subject evidence.
-- shortcut: one intervention per built-in preset, or a complete user-designed treatment per custom style. Beat markers are supplied manually.
-- shortcut: replay small campaign histories on selection, cache incremental state if profiling shows material cost.
-- shortcut: no publishing APIs, dashboards or semantic inference, revisit when manual publication or review limits throughput.
+- `command_builder.py` launches the five workspaces. `style_editor.py`, `studio.html`, `studio.css` and `studio.js` reuse the loopback server and browser controls. `styles.py` keeps the legacy presets and shared validation.
+- `story.py` builds the shared plan from the existing `editing.py` loader. The plan includes source identity, segment occurrences, editorial cards, dialogue, overrides, events, cues and embedded format snapshots. `anchors` maps an occurrence ID to an output interval. Event time equals the chosen anchor edge plus offset. An empty reference uses output zero. Source markers store absolute source seconds. Duplicate footage gets different occurrence IDs. Changing text or grouping can invalidate word references. Resolve missing anchors before exporting.
+- `media.py` uses FFmpeg and ASS for both preview and export. Focus temporarily fills the frame with the source. Zoom and accent affect the composite. Music level is a percentage of the base gain, including zero for interruption. SFX events replace the default peak hit. A regional preview encodes up to five seconds and can still decode preceding segments. Full-quality previews can be slow. The canvas is vertical, and the base layout supports one secondary input. No speed changes, frame analysis or arbitrary multi-track mixing were added.
+- `formats.py` stores versions and examples. `insights.py` imports and compares measurements. `learning.py` retains the SQLite history and legacy payment calculations. `main.py` validates plans and registers one export per candidate. The existing AI client is reused. No new dependencies were added.
+- The upgrade check used both actual report pairs for the same recording, each with 588 ranked highlights. The upgraded run included 30 transcript candidates. The analyzer provides role rows, signal references, suggested ranges, speaker and timing precision, keywords, repetition and gaps. Information absent from the upstream output remains unavailable. Rank 202 passed FFprobe validation with the legacy baseline and a versioned composition with a word-anchored zoom.
+- Both local histories were backed up and checked for unchanged original campaign, render and feedback rows. Four editing renders and one practice render were recovered. Three shared an exact Split_Focus revision. Two standalone presets remained unassigned. There were no publication measurements or approved examples to recover.
+- The 31 tests include `test_formats.py`, updated legacy tests in `test_editor.py`, `test_story.py`, `test_styles.py`, and provider tests. Use the environment variables in Checking analyzer compatibility for the real report test. Provider and advisor tests use simulated replies. Analytics tests use fixtures. The browser layout check used demo data. Live model quality and publication outcomes remain unverified.

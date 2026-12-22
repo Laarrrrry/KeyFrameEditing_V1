@@ -43,24 +43,9 @@ class Editor(unittest.TestCase):
         p.write_text(json.dumps(rows))
         return learning.feedback(self.db, p)
 
-    def test_policy(self):
-        arms = ["baseline", "color"]
-        ctx = dict(bias=1, peak="volume")
-        self.assertEqual(learning.choose(self.db, RULES, arms, ctx, 5)[1], "random")
-        for i in range(48):
-            loud = i % 4 < 2
-            self.add(str(i), str(i), arms[i%2], dict(ctx, peak="volume" if loud else "speech"))
-            self.record(dict(ROW, variant_id=str(i), video_id=f"post{i}",
-                             actual_payout=(20 if loud else 0) if i%2 else 8))
-            if i == 11:
-                self.assertEqual(learning.choose(self.db, RULES, arms, ctx, 5), ("color","mean net",12))
-        self.add("copy", "0")
-        self.record(dict(ROW, video_id="duplicate", variant_id="copy", actual_payout=10000,
-                         published_at="2026-01-01T01:00Z", measured_at="2026-01-04T01:00Z"))
-        with learning.connect(self.path) as reopened:
-            self.assertEqual(learning.choose(reopened, RULES, arms, ctx, 5), ("color","contextual",48))
-            self.assertEqual(learning.choose(reopened, RULES, arms, dict(ctx,peak="speech"), 5)[0], "baseline")
-        reopened.close()
+    def test_history_has_no_auto_selection(self):
+        self.assertFalse(hasattr(learning,"choose"))
+        self.assertFalse(hasattr(main,"experiment_presets"))
 
     def test_rewards_and_import(self):
         self.add()
@@ -135,16 +120,16 @@ class Editor(unittest.TestCase):
             editing.assets(self.root, RULES,"youtube_shorts")
         subprocess.run(ffmpeg+["sine=frequency=720:duration=1", self.root/"tone.wav"],check=True)
         (self.root/"campaign.json").write_text(json.dumps(dict(RULES,width=720,required_captions=True)))
-        subprocess.run([sys.executable,ROOT/"main.py","--db", self.path, "train","--input",folder,
+        subprocess.run([sys.executable,ROOT/"main.py","--db", self.path, "edit","--input",folder,
              "--campaign","campaign.json","--platform","youtube_shorts",
              "--assets",self.root,"--split","gameplay_01"],cwd=self.root,check=True,stdout=subprocess.PIPE)
         self.assertEqual(original,media_path.read_bytes())
         configs = list(self.root.glob("output/*/*/editing_config.json"))
-        self.assertEqual(len(configs),5)
+        self.assertEqual(len(configs),1)
         self.assertEqual(json.loads(configs[0].read_text())["target_country"], "ANY")
         self.assertEqual({json.loads(p.read_text())["preset"] for p in configs},
-                         {"baseline","music/bed_01","sfx/hit_01","accent/Applause","gold"})
-        self.assertEqual(len({p.parent.name for p in configs}),5)
+                         {"baseline"})
+        self.assertEqual(len({p.parent.name for p in configs}),1)
         for path in configs:
             out = path.with_name("video.mp4")
             self.assertEqual(json.loads(path.read_text())["footage"]["id"], "gameplay_01")
@@ -156,7 +141,7 @@ class Editor(unittest.TestCase):
             subprocess.run(["ffmpeg","-v","error","-xerror","-i",out,"-af","asetpts=N/SR/TB",
                             "-f","null","-"],check=True)
             self.assertIn("test",path.with_name("display.ass").read_text())
-        self.assertEqual(len(learning.status(self.db)),5)
+        self.assertEqual(len(learning.status(self.db)),1)
 
     def test_example_and_vtt(self):
         cfg = json.loads((ROOT/"examples/editing_config.json").read_text())
@@ -208,29 +193,26 @@ class Editor(unittest.TestCase):
         output = self.root/"exports with spaces"
         with patch.object(builder, "LOCAL", local), patch.object(builder, "HISTORY", self.path), \
                 patch.object(builder, "campaigns", return_value=[campaign]), patch("sys.stdout", new_callable=io.StringIO) as log:
-            for mode in ("edit", "train"):
-                steps = ["2", str(self.root), "1", "", "", "99", ""]
-                if mode == "train":
-                    steps += ["1", str(self.root/"train.sqlite")]
-                else:
-                    steps += [""]
-                # Change output, disable the external library, save, then print without running.
-                steps += ["2", "10" if mode == "train" else "9", str(output),
-                          "8" if mode == "train" else "7", "3", "0", "3", mode, "4"]
-                with patch("builtins.input", side_effect=steps):
-                    builder.configure(mode, "new" if mode == "train" else None)
-                cmd = shlex.split(log.getvalue().splitlines()[-1])
-                self.assertEqual(cmd[:2], builder.command([]))
-                self.assertFalse((self.root/"train.sqlite").exists())
-                preset = builder.load_preset(local/f"{mode}.args")
-                self.assertEqual(preset, builder.load_preset(local/f"last-{mode}.args"))
-                self.assertEqual(preset["analysis"], html)
-                self.assertEqual(preset["input"], folder)
-                self.assertEqual(preset["output"], output)
-                result = subprocess.run(cmd, cwd=folder, check=True, capture_output=True, text=True)
-                self.assertTrue(Path(result.stdout.strip()).is_file())
-                self.assertIn("Validated", result.stderr)
-        self.assertEqual(len(list(output.glob("*/*/video.mp4"))), 2)
+            mode="edit"
+            steps = ["2", str(self.root), "1", "", "", "99", ""]
+            steps += [""]
+            # Change output, disable the external library, save, then print without running.
+            steps += ["2", "9", str(output),
+                      "7", "3", "0", "3", mode, "4"]
+            with patch("builtins.input", side_effect=steps):
+                builder.configure(mode)
+            cmd = shlex.split(log.getvalue().splitlines()[-1])
+            self.assertEqual(cmd[:2], builder.command([]))
+            self.assertFalse((self.root/"train.sqlite").exists())
+            preset = builder.load_preset(local/f"{mode}.args")
+            self.assertEqual(preset, builder.load_preset(local/f"last-{mode}.args"))
+            self.assertEqual(preset["analysis"], html)
+            self.assertEqual(preset["input"], folder)
+            self.assertEqual(preset["output"], output)
+            result = subprocess.run(cmd, cwd=folder, check=True, capture_output=True, text=True)
+            self.assertTrue(Path(result.stdout.strip()).is_file())
+            self.assertIn("Validated", result.stderr)
+        self.assertEqual(len(list(output.glob("*/*/video.mp4"))), 1)
 
     def test_feedback_preview_and_readonly_status(self):
         self.add()

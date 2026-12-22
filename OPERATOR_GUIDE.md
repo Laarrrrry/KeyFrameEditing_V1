@@ -1,7 +1,7 @@
 ---
 aliases:
   - KeyFrameEditing operator guide
-  - Short-form editing and training
+  - Short-form editing
 tags:
   - clipping
   - video-editing
@@ -19,7 +19,7 @@ tags:
 - **Editing** · [[#Music and sound effects]] · [[#Split footage]] · [[#Render recipes]]
 - **Publishing** · [[#Publication checklist]] · [[#Post log template]] · [[#When to collect]]
 - **Feedback** · [[#What to submit]] · [[#Check the reward]] · [[#Correct a payment or statistic]]
-- **Training** · [[#How training works]] · [[#Which posts actually count?]] · [[#Read status]]
+- **Formats** · [Studio workflow](README.md#interactive-workflow) · [[#Read status]]
 - **Maintenance** · [[#Back up before a large import]] · [[#Troubleshooting]]
 
 ## Start here
@@ -35,16 +35,16 @@ work="$(dirname "$PWD")/KeyFrameEditing-private"
 db="$PWD/editing.sqlite"
 ```
 
-Keep the matching JSON next to the HTML or add `--analysis-json "/path/to/full.json"` to the render command. A full JSON report can also be used directly. See [README.md](README.md) for installation, migration and saved presets. Run `python main.py train --help` or `python main.py edit --help` for flags.
+Keep the matching JSON next to the HTML or add `--analysis-json "/path/to/full.json"` to the render command. A full JSON report can also be used directly. See [README.md](README.md) for installation, migration and saved presets. Run `python main.py edit --help` for flags.
 
 > [!example] Try one short highlight in isolation
 > This uses the example rules and writes to a separate practice database. The rendered mention is a placeholder. Keep this run private.
 
 ```bash
-python main.py --db practice.sqlite train \
+python main.py --db practice.sqlite edit \
   --input "$src" --analysis "$report" --ranks 1 \
   --campaign examples/campaign.json --platform youtube_shorts \
-  --variants 5 --output output/practice
+  --output output/practice
 python main.py --db practice.sqlite status
 ```
 
@@ -134,9 +134,7 @@ For a track named night.ogg in the music folder, an entry could look like this. 
 
 - **Genre** describes the musical style, e.g. ambient, electronic or hip-hop. **Mood** describes the feeling, e.g. playful, tense, calm or triumphant. **Intensity** describes energy. A tense track can have low intensity. Use consistent spellings and omit unknown labels.
 - BPM is optional descriptive metadata. `beat_seconds` is a timestamp inside the track, in seconds. Set it to a beat you want aligned to an event. Music loops and ducks under the source audio. Omit the marker if unsure.
-- Both audio kinds require a volume greater than 0 and at most 0.3. Preview the mix on a phone. The learner compares asset IDs. It does not classify songs or transfer performance to other songs based on their mood.
-- For `kind: sfx`, use a short file in sound_effects. The editor plays up to two seconds. Optional `"events": ["Applause", "rise_db"]` restricts either audio kind to matching event labels or metrics. Copy the exact spelling from the highlight. Without a restriction, timing uses the main peak.
-- Adding a track makes it a candidate. To select a particular permitted track or sound effect, save a custom style in the visual editor. The built-in presets choose among eligible assets automatically.
+- Both audio kinds require a volume greater than 0 and at most 0.3. Preview the mix on a phone. Select permitted audio in the inspector and preview the mix.
 
 ### Split footage
 
@@ -146,11 +144,7 @@ Copy the file into footage, register it as kind **footage**, and select its ID w
 
 ## Visual styles
 
-From the menu choose **10 · Visual style editor**, or use **Review → 6** while building an edit or training command. Pick a preview session. On the Mac, paste the printed SSH tunnel command into a second terminal and leave it running. Open the complete private URL printed on Linux. See [studio instructions](README.md#visual-style-editor) for other startup options.
-
-- Choose a starting point and try Captions, Framing, Color, Peak effect, Audio and Branding. Scrub and compare at the same instant, then check the five-second sample with sound. Review how cropping affects faces and overlays. The example campaign includes a placeholder mention.
-- Save the style and enable it for editing and training. Exit the editor with Ctrl+C on Linux. **Review → 5** selects the saved style. For direct commands append `--style gaming_clean` to use that enabled name or `--style auto` to use the learner. Omit `--style` to keep using the original recipes.
-- Styles and revisions live under `$work/styles`. The learner compares whole revisions. A changed style gets a new history. Each rendered configuration retains its exact settings. Disabled styles stay available for adjustment in the editor.
+See the [five workspaces](README.md#interactive-workflow) for reusable formats, editorial approvals, previews and publication analytics. Existing style files remain usable through `--style NAME`.
 
 ## Render recipes
 
@@ -164,27 +158,14 @@ common=(--input "$src" --analysis "$report" --campaign "$work/campaign.json"
 Choose **one** of these recipes for a run. Adjust ranks to the current report.
 
 ```bash
-# Compare five versions of one interval
-python main.py --db "$db" train "${common[@]}" --ranks 1 --variants 5
+# Render the approved plan for its original rank
+python main.py --db "$db" edit "${common[@]}" --ranks 1 --plan story-1.json
 
-# Assign one random legal preset to each of three different highlights
-python main.py --db "$db" train "${common[@]}" --ranks 2 4 7 --variants 1
-
-# Let the current policy select one version
+# Render a baseline
 python main.py --db "$db" edit "${common[@]}" --ranks 3
-
-# Fix the lower video and let the policy choose the remaining edit
-python main.py --db "$db" edit "${common[@]}" --ranks 6 --split gameplay_01
 ```
 
-- Put `--db` **before** the subcommand. Use the same database throughout. The default is editing.sqlite in the current directory. A typo can create a fresh database.
-- Omitted ranks default to 1. Five variants for three ranks means 15 exports. Start small. Each batch is planned before rendering. One incompatible highlight can block the batch.
-- `--output DIR` changes the export root. Keep it and the database outside the source directory. `--seed 42` helps repeat an experiment with unchanged inputs and history. Avoid reusing one seed for independent random assignments.
 - Progress shows overall video seconds and the active render. Loading and validation show labels. Redirecting stderr suppresses redraws. stdout lists completed video paths.
-- The baseline includes available captions, mandatory overlays and any requested split. Other presets change one aspect such as music, SFX, a short event accent, gold captions, color, blurred background, monochrome or warmth. Blur is unavailable for split or native 9:16 input.
-
-[[#Quick links|↑ Quick links]]
-
 ## Publication checklist
 
 Each rank creates an experiment folder under output. The **variant ID is the folder immediately containing video.mp4**.
@@ -198,7 +179,7 @@ Each rank creates an experiment folder under output. The **variant ID is the fol
 | VARIANT_ID/display.ass | Timed captions and overlays when present |
 
 - [ ] Watch the entire file with audio. Check context, rights, speech accuracy, visibility, platform preview, campaign text and any secondary footage. Resolve every review item. A technical pass cannot establish campaign approval.
-- [ ] Publish selectively. For comparable experiments use one version per source interval. Avoid posting all five near-duplicates. Apply required hashtags, mentions and submission steps manually.
+- [ ] Publish selectively. For comparable experiments use one version per source interval. Avoid duplicate posts. Apply required hashtags, mentions and submission steps manually.
 - [ ] Save the variant ID, **published platform post ID**, account, exact publication time with UTC offset, platform and post URL immediately. Keep IDs as text in spreadsheets to prevent rounding.
 - [ ] Schedule collection for the campaign window. Keep original analytics exports and payment records separately.
 - [ ] Report successful, unsuccessful and rejected posts consistently. Omitting poor outcomes can bias selection.
@@ -248,7 +229,7 @@ The program computes elapsed time from published_at to measured_at. Both need a 
 | 72 hours | 72 h | 75 h 36 min |
 | 168 hours | 168 h | 176 h 24 min |
 
-For a Monday 13:00 UTC post with a 72-hour window, collect Thursday from 13:00 through 16:36 UTC. Aim for the beginning. Earlier or late-only readings can be stored but do not train the policy. Waiting longer after importing an early reading does not mature it automatically. Collect and import a new reading.
+For a Monday 13:00 UTC post with a 72-hour window, collect Thursday from 13:00 through 16:36 UTC. Aim for the beginning. Earlier or late-only readings fall outside the reporting window. Waiting longer after importing an early reading does not mature it automatically. Collect and import a new reading.
 
 ### What to submit
 
@@ -298,7 +279,6 @@ An import returns the variant ID, in_window, basis and net. A whole batch rolls 
 ### Check the reward
 
 > [!summary] Net = gross payout − production cost − render cost − asset cost
-> The policy uses this net amount. Views and engagement alone do not train it.
 
 1. Confirmed actual payout takes precedence. Without one, rejection gives zero gross. Pending approval, or missing required approval, leaves gross unknown.
 2. For estimates, verified eligible views take priority. Otherwise the editor multiplies total views by eligible audience share. It can derive that share when all eligible markets are reported or the distribution totals 100%. A verified view count alone cannot prove a separate audience percentage requirement.
@@ -315,38 +295,9 @@ The database keeps one current snapshot per variant. A valid in-window reading t
 
 [[#Quick links|↑ Quick links]]
 
-## How training works
+## Read status
 
-**Rendering creates choices. Feedback supplies evidence. Edit uses that evidence.** There is no separate model-training command.
-
-- `train --variants 5` helps compare alternatives visually. With multiple built-in variants the planner includes baseline, then one preset from each available category before extras. The first eligible library entries can appear repeatedly. Five renders alone provide zero observations.
-- `train --variants 1` selects a random candidate for each rank, possibly baseline. This is useful for gathering data without hand-picking winners. Spread comparable clips across similar accounts and time slots. Track posting order and avoid assigning all promising clips to one style.
-- `edit` works from the first day. It reads the database each run, so a correction affects the next selection. Keep submitting results from edit as well as train. Publication and analytics collection remain manual. There are no manual or auto subcommands.
-
-### Which posts actually count?
-
-For the exact same campaign rules, the earliest reported publication of each source interval wins, even across platforms. An interval is the recording ID plus start and end times. Selection of the first publication happens **before** checking the window, reward or preset. A later duplicate cannot rescue an incomplete first record. Only an in-window first publication with known net and a currently available preset qualifies.
-
-| Condition | Selection |
-|---|---|
-| Fewer than 12 eligible records or fewer than two observed presets | Random legal preset |
-| Fewer than two presets with at least three records each | Continue exploring |
-| Enough evidence | 20% chance of random exploration across all available presets |
-| Remaining choices with fewer than 40 records on supported presets | Compare mean net among presets with at least three records |
-| Remaining choices with at least 40 supported records | Contextual linear selection among supported presets |
-
-These are operating thresholds, not proof of a reliable winner. The contextual model can use creator, posting account, platform, country when specified, duration, peak, score, vibes, sound scores, signal ranks and selected split ID. It chooses a preset. You still choose the source, campaign, platform and split. Mood labels, personal judgment and outside edits are not inferred. Estimated and actual net both participate. Treat apparent improvements cautiously when accounts, source quality or posting conditions differ.
-
-### Read status
-
-`python main.py --db "$db" status` groups by rules version, platform, country and preset. Compare like groups. An empty list means this database has no registered renders.
-
-- renders counts completed variants. published counts variants with an imported report.
-- in_window_rewards counts in-window records with a known net, including duplicates that selection may exclude.
-- mean_actual_net uses confirmed payouts. mean_other_net includes estimates and non-actual zero-gross outcomes. mean_eligible_pct averages available in-window audience percentages. Null means no applicable value.
-- For an individual decision, open experiment.json. Read policy, observations and candidates. The observation count for a contextual or mean-net choice reflects supported presets. Training batches have no selection history count.
-
-[[#Quick links|↑ Quick links]]
+Run `python main.py --db "$db" status` for payout summaries. Use Analytics & Insights for version comparisons. Historical values cannot modify formats.
 
 ## Maintenance
 
@@ -378,13 +329,11 @@ Check a backup using `python main.py --db /full/path/to/backup.sqlite status` af
 | Missing Python package | Activate .venv in the project directory. Check `python -m pip check`. |
 | Unknown rank or ID mismatch | Open the matching report for that extraction. Check for duplicate rank arguments. |
 | Duration violation | Pick a different highlight within the actual limits. |
-| Too few legal presets | Reduce --variants. Check captions, available events, asset permissions and prohibited edits. |
 | Music or SFX missing | Check --assets, campaign switches, commercial flag, license, exact platform and campaign lists, event spelling and selected preset. |
 | Split unavailable | Check --split ID, manifest kind, allowed_asset_ids, prohibited_edits and file path. |
 | Render failed halfway | Inspect stderr. Keep previously completed folders. Rerun only necessary ranks. Reruns produce fresh IDs. |
 | Unknown variant ID or empty status | Check the exact database path and use the variant folder ID. The experiment ID identifies the batch. |
 | Net is null | Check required approval, audience data, payout rate and separate production and rendering costs. |
-| Editor keeps choosing randomly | Check campaign changes, duplicate intervals, measurement age, missing rewards and whether old presets are available. Exploration continues after training. |
 | Already linked to another post | Check your saved IDs and publication time. There is no CLI command to relink an incorrectly assigned post. Preserve the database before attempting recovery. |
 
 For an offline self-check run `python -m unittest -v`. Tests use temporary data. Keep synthetic feedback in a separate database and preserve the real publication history.

@@ -4,19 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Keyframe · Style studio</title>
+  <title>Keyframe · Visual Studio</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/studio.css">
+  <script src="/common.js" defer></script>
   <script src="/studio.js" defer></script>
 </head>
-<body>
+<body data-site="visual">
 <header>
   <div class="identity">
     <svg viewBox="0 0 32 32" class="logo" aria-hidden="true">
       <path fill="#91f5ca" d="M2 4h6v24H2zM11 16 21 4h8L19 16l10 12h-8Z"/>
       <path fill="#91f5ca" d="m23 16 4-5 4 5-4 5Z" opacity=".65"/>
     </svg>
-    <strong>Keyframe</strong><span>Style studio</span>
+    <strong>Keyframe</strong><span>Visual Studio</span>
   </div>
   <div class="working"><b id="title">New style</b><small id="status">Draft</small></div>
   <div class="actions">
@@ -29,8 +30,11 @@
 </header>
 <main>
   <aside class="library">
-    <div class="head"><h1>Styles</h1><button id="new" title="Create a new style" aria-label="New style"></button></div>
+    <div class="head"><h1>Legacy styles</h1><button id="new" title="Create a new style" aria-label="New style"></button></div>
     <div class="shelf">
+      <button id="formats" class="primary">Format Library</button>
+      <button id="insights" class="secondary">Analytics &amp; Insights</button>
+      <p id="chosen"></p>
       <h3>Saved styles</h3>
       <div id="saved"></div>
       <h3>Starting points</h3>
@@ -46,7 +50,6 @@
     <div class="tools">
       <div id="format"></div>
       <div class="actions">
-        <button class="secondary" id="story">Story plan</button>
         <button id="guides" aria-pressed="false" title="Toggle composition guides">Guides</button>
         <button id="compare" aria-pressed="false">Compare</button>
       </div>
@@ -88,17 +91,13 @@
     <label for="name">Style name</label>
     <input id="name" required pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,47}" maxlength="48" placeholder="gaming_clean" autocomplete="off">
     <p id="nameHint">Letters, numbers, underscores and hyphens. Start with a letter or number.</p>
-    <label class="row">Enable for editing and training<input id="enabled" type="checkbox" role="switch"></label>
+    <label class="row">Enable for editing<input id="enabled" type="checkbox" role="switch"></label>
     <p>Auto selection uses only enabled styles. Each new version starts its own feedback history.</p>
     <p role="alert" id="saveError"></p>
     <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" id="commit">Save style</button></div>
   </form>
 </dialog>
-<dialog id="timeline">
-  <div class="actions"><h2>Story plan</h2><button id="rebuild">New from style</button><button id="loadStory">Import</button><button id="suggest" hidden>Suggest</button><button id="check">Validate</button><button id="movie">Preview all</button><button id="download" class="primary">Save JSON</button><button id="exit">Close</button></div>
-  <p role="status" id="result"></p>
-  <div class="sequence"><div id="tracks"></div><video controls id="screen" hidden></video></div>
-</dialog>
+<dialog id="workspace"><div class="row"><h2 id="heading"></h2><button id="dismiss">Close</button></div><p id="warning"></p><div id="content"></div></dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

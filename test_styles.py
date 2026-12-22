@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import subprocess
@@ -25,6 +26,35 @@ class Styles(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(styles, "DIRECTORY", self.root/"styles"))
 
+    def test_separate_studio_sites(self):
+        sites = {"story": "story", "visual": "studio", "composition": "composition"}
+        self.assertEqual(len(set(style_editor.PORTS.values())), len(sites))
+        for site, entry in sites.items():
+            files = style_editor.site_files(site)
+            html = (style_editor.ROOT/files["/"][0]).read_text()
+            self.assertIn(f'data-site="{site}"', html)
+            self.assertNotIn('<dialog id="timeline"', html)
+            for name in sites.values():
+                script = f"/{name}.js"
+                self.assertEqual(script in files, name == entry)
+                self.assertEqual(script in html, name == entry)
+            for filename, _ in files.values():
+                self.assertTrue((style_editor.ROOT/filename).is_file())
+
+    def test_busy_studio_port(self):
+        busy = OSError(errno.EADDRINUSE, "busy")
+        with patch.object(style_editor, "ThreadingHTTPServer", side_effect=[busy, object(), busy]) as bind:
+            with self.assertRaises(OSError):
+                style_editor.studio_server(8765)
+            style_editor.studio_server(0)
+            with self.assertRaises(OSError):
+                style_editor.studio_server(8766)
+        with patch.object(style_editor, "ThreadingHTTPServer") as bind:
+            bind.side_effect = [busy, bind.return_value]
+            with patch("sys.stdout", new_callable=io.StringIO):
+                style_editor.studio_server()
+            self.assertEqual([c.args[0] for c in bind.call_args_list], [("127.0.0.1",8765),("127.0.0.1",0)])
+
     def test_revisions_and_learning(self):
         one = styles.save("clean", {}, True)
         key = styles.revision(one)
@@ -33,7 +63,7 @@ class Styles(unittest.TestCase):
         disabled = styles.save("clean", {}, False, key)
         self.assertEqual(styles.revision(disabled), key)
         with self.assertRaisesRegex(ValueError, "No enabled style"):
-            styles.selected("auto")
+            styles.selected("clean")
         two = styles.save("clean", {"zoom": 150}, True, key)
         self.assertEqual(two["version"], 2)
         self.assertEqual(two["history"][0]["settings"], one["settings"])
@@ -46,14 +76,13 @@ class Styles(unittest.TestCase):
                        platform="tiktok", target_country="ANY")
             learning.register(db, RULES, cfg, self.root)
             learning.import_feedback(db, ROW)
-            self.assertEqual(learning.choose(db, RULES, [key], {}, 42)[2], 1)
-            self.assertEqual(learning.choose(db, RULES, [styles.revision(two)], {}, 42)[2], 0)
+            self.assertEqual(learning.status(db)[0]["preset"],key)
 
     def test_validation_and_permissions(self):
         for name in ("../x", "/tmp/file", ".hidden", "auto", "bad name"):
             with self.assertRaises(ValueError):
                 styles.save(name, {}, True)
-        for patch_data in ({"inset": -4}, {"font_size": True}, {"zoom": 230}, {"music_level": 101},
+        for patch_data in ({"inset": -4}, {"font_size": True}, {"zoom": 530}, {"music_level": 101},
                            {"layout": "fit,scale"}, {"font": "Bad\nName"}, {"watermark": "{override}"},
                            {"text_color": "red:opacity"}, {"unsupported": "abc"}):
             with self.assertRaises(ValueError):
@@ -68,14 +97,14 @@ class Styles(unittest.TestCase):
         styles.save("blurred", {}, True)
         styles.save("plain", {"layout":"fit"}, True)
         styles.save("draft", {"layout":"fit"}, False)
-        choices = styles.candidates(styles.selected("auto"), RULES|dict(prohibited_edits=["blur"]), CLIP, {}, {}, None)
+        choices = styles.candidates([x for x in styles.library() if x["enabled"]], RULES|dict(prohibited_edits=["blur"]), CLIP, {}, {}, None)
         self.assertEqual(list(choices), [styles.revision(styles.load("plain"))])
         with patch("builtins.input", return_value="2"), patch("sys.stdout", new_callable=io.StringIO):
-            job = dict(command="train", variants=5, split="game")
+            job = dict(command="edit", split="game")
             builder.select(job, "style")
-            self.assertEqual(job["style"], "auto")
+            self.assertEqual(job["style"], "blurred")
             self.assertIsNone(job["split"])
-            self.assertIsNone(job["variants"])
+
 
     def source(self):
         folder = self.root/"extraction"
@@ -109,7 +138,13 @@ class Styles(unittest.TestCase):
         plan = studio.handle("/story",dict(index=0,settings=settings))["plan"]
         plan["segments"][0]["accent"] = 30
         plan["cues"] = dict(footage_start=1,footage_end=3,sfx=1.1)
+        plan["events"]=[dict(ref="role/payoff",edge="start",offset=0,duration=.25,level=20,action=k)
+                        for k in ("music level","sfx","focus")]
         path = self.root/"story.mp4"
+        path.write_bytes(studio.handle("/movie",dict(index=0,plan=plan)))
+        self.assertAlmostEqual(float(media.probe(path)["format"]["duration"]),plan["duration"],delta=.08)
+        plan["settings"]["layout"]="pip"
+        plan["events"].append(dict(ref="segment/context",edge="start",offset=0,duration=.3,action="sfx",level=45))
         path.write_bytes(studio.handle("/movie",dict(index=0,plan=plan)))
         self.assertAlmostEqual(float(media.probe(path)["format"]["duration"]),plan["duration"],delta=.08)
         self.assertFalse(args.db.exists())
@@ -147,14 +182,9 @@ class Styles(unittest.TestCase):
         self.assertIn(r"TIME TO\NPLAY", sub)
         self.assertIn(r"@Creator\NMy mark", sub)
         args.style = "auto"
-        args.command = "train"
-        args.variants = None
-        _, jobs = main.prepare(args)
-        self.assertEqual({j[1]["style"]["name"] for j in jobs}, {"gaming_clean", "plain"})
-        args.variants = 3
-        with self.assertRaisesRegex(ValueError, "Only 2"):
+        with self.assertRaisesRegex(ValueError,"retired"):
             main.prepare(args)
-        args.command = "edit"
+        args.style="plain"
         args.no_assets, args.assets = True, None
         _, jobs = main.prepare(args)
         self.assertEqual(jobs[0][1]["style"]["name"], "plain")

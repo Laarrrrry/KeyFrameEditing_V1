@@ -260,17 +260,12 @@ def select(job, key, previous=None):
         value = choices[i-1] if i else None
     elif key == "ranks":
         value = choose_ranks(editing.load_report(job["analysis"], job.get("analysis_json")), current)
-    elif key == "variants":
-        value = ask("Variants per rank (1 random, 2+ compare edits)", current or 1)
-        if value:
-            value = int(value)
-            editing.require(value > 0, "Choose at least one variant")
     elif key == "db":
         value = history(existing=previous == "continue", new=previous == "new", current=current)
     elif key == "style":
         items = [s for s in styles.library() if s["enabled"]]
-        names = [None, "auto", *(s["name"] for s in items)]
-        labels = ["Built-in presets", "Auto · learn among enabled styles",
+        names = [None, *(s["name"] for s in items)]
+        labels = ["Baseline",
                   *(f"{s['name']} · v{s['version']} · {s['settings']['layout']}" for s in items)]
         if not items:
             print("Save and enable styles in the style editor first.")
@@ -283,14 +278,9 @@ def select(job, key, previous=None):
             if job["style"] and job.get("split"):
                 print("Custom styles control split footage. Cleared the separate split selection.")
                 job["split"] = None
-            if job["command"] == "train":
-                if not job["style"]:
-                    job["variants"] = 5
-                elif job["style"] != "auto" or current or job.get("variants") == 5:
-                    job["variants"] = None
         return True
     elif key == "assets":
-        i = menu("Music and sound effects are automatic when eligible",
+        i = menu("Asset library",
                  ["Use sibling library", "Choose manifest directory", "Disable external assets"])
         if not i:
             return False
@@ -369,7 +359,7 @@ def save_preset(job, last=False):
 def load_preset(path):
     args = shlex.split(path.read_text())
     job = vars(main.argument_parser().parse_args(args))
-    editing.require(job["command"] in ("edit", "train") and job["analysis"], "Expected an edit or train preset")
+    editing.require(job["command"]=="edit" and job["analysis"], "Expected an edit preset")
     job["input"] = job["input"] or editing.extraction(job["analysis"])
     if not any(arg.startswith("--seed") for arg in args):
         job["seed"] = None
@@ -382,8 +372,6 @@ def error_message(error):
 
 def modify(job):
     keys = ["analysis", "input", "campaign", "platform", "ranks"]
-    if job["command"] == "train":
-        keys.append("variants")
     keys += ["db", "assets", "split", "output", "style"]
     while True:
         advanced = ["target_country", "account", "seed", "save campaign copy"]
@@ -412,16 +400,12 @@ def review(job):
         print(f"\n{job['command'].upper()} · {PLATFORMS[job['platform']]} · {job['campaign'].name}")
         print(f"Report {job['analysis']}\nSource {job['input']}\nHistory {job['db']}")
         count = len(job["ranks"])
-        variants = job.get("variants", 1)
-        exports = count * (variants or 1)
-        if variants is None and job.get("style") == "auto":
-            exports = f"up to {count*5}"
         look = f"style {job['style']}" if job.get("style") else (
-            f"split {job.get('split') or 'off'} · audio {'off' if job.get('no_assets') else 'automatic'}")
-        print(f"Ranks {job['ranks']} · {exports} exports · {look}")
+            f"split {job.get('split') or 'off'}")
+        print(f"Ranks {job['ranks']} · {count} exports · {look}")
         print(shlex.join(command(args)))
         i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only",
-                            "Choose visual style", "Open style and story editor",
+                            "Choose visual style", "Open a studio website",
                             *(["Load or clear saved story plan"] if job["command"]=="edit" else [])], back="Cancel")
         if not i:
             return
@@ -441,7 +425,11 @@ def review(job):
                 continue
             parsed = main.argument_parser().parse_args(args)
             if i == 6:
-                style_editor.serve(parsed)
+                sites = ("story", "visual", "composition")
+                choice = menu("Open a studio website", [site.title()+" Studio" for site in sites])
+                if choice:
+                    parsed.workspace = sites[choice-1]
+                    style_editor.serve(parsed)
                 continue
             experiments, _ = main.prepare(parsed)
             if i == 1 and job.get("seed") is None:
@@ -469,12 +457,9 @@ def review(job):
             error_message(error)
 
 
-def configure(mode, training=None, preview=False):
+def configure(mode, preview=False):
     job = dict(command=mode, output=ROOT/"output", ranks=[1])
     keys = ["analysis", "input", "campaign", "platform", "ranks"]
-    if mode == "train":
-        job["variants"] = 5
-        keys.append("variants")
     if not preview:
         keys.append("db")
     last = LOCAL/f"last-{mode}.args"
@@ -490,7 +475,7 @@ def configure(mode, training=None, preview=False):
             step += 1
             continue
         try:
-            if select(job, key, training if key == "db" else previous.get(key)):
+            if select(job, key, previous.get(key)):
                 step += 1
             elif not step:
                 return
@@ -502,19 +487,32 @@ def configure(mode, training=None, preview=False):
             error_message(error)
     if preview:
         job["db"] = HISTORY
-        return style_editor.serve(main.argument_parser().parse_args(arguments(job)))
+        args=main.argument_parser().parse_args(arguments(job))
+        args.workspace=preview
+        return style_editor.serve(args)
     return review(job)
 
 
-def visual_styles():
+def visual_styles(workspace="visual"):
+    if workspace in ("formats","insights"):
+        path=history()
+        if path:
+            args=style_editor.session(None)
+            args.db=path
+            args.workspace=workspace
+            args.no_assets=True
+            style_editor.serve(args,sample=True)
+        return
     paths = sorted(LOCAL.glob("*.args"), key=lambda p: p.stat().st_mtime, reverse=True)
     i = menu("Style editor · choose preview material",
              [*(f"Session · {p.stem}" for p in paths), "Select a report and ranks", "Motion sample"], 1)
     if i == len(paths)+1:
-        configure("edit", preview=True)
+        configure("edit", preview=workspace)
     elif i:
         path = paths[i-1] if i <= len(paths) else None
-        style_editor.serve(style_editor.session(path), sample=path is None)
+        args=style_editor.session(path)
+        args.workspace=workspace
+        style_editor.serve(args, sample=path is None)
 
 
 def execute(args):
@@ -943,7 +941,7 @@ def manage_assets():
 
 def presets(last=False):
     if not last:
-        i = menu("Campaigns and presets", ["Inspect campaign", "Load saved editing or training settings",
+        i = menu("Campaigns and presets", ["Inspect campaign", "Load saved edit settings",
                                           "Customize a campaign copy"])
         if not i:
             return
@@ -969,17 +967,6 @@ def presets(last=False):
         return review(job)
 
 
-def train():
-    i = menu("Training", ["Generate variants with new history", "Continue an existing history",
-                          "Import publication feedback", "Review results (read-only)"])
-    if i in (1, 2):
-        return configure("train", "new" if i == 1 else "continue")
-    if i == 3:
-        return feedback()
-    if i == 4:
-        return status()
-
-
 def ai_settings():
     while True:
         data = ai.load()
@@ -989,9 +976,10 @@ def ai_settings():
         source = "saved locally" if profile.get("key") else (
             "environment" if env and os.getenv(env) else "none")
         print(f"\nAI {'enabled' if data['enabled'] else 'disabled'} · {name} · {profile.get('model','no model')}")
+        print("Allowed workspaces", ", ".join(data.get("scopes",["story","composition","advisor"])))
         print(f"Server {profile.get('root',default)} · Key {source}")
         choice = menu("AI settings", ["Configure or switch provider", "Disable AI" if data["enabled"] else "Enable AI",
-                                      "Test with a small prompt (may incur charges)", "Forget saved key"])
+                                      "Test with a small prompt (may incur charges)", "Forget saved key", "Choose AI workspaces"])
         if not choice:
             return
         try:
@@ -1047,6 +1035,12 @@ def ai_settings():
                 editing.require(reply.get("ok") is True, "Model did not return the requested test JSON")
                 print("Connection verified")
                 continue
+            elif choice == 5:
+                choices = [["story","composition","advisor"],["story"],["composition"],["advisor"]]
+                i = menu("Allow requests in",["All workspaces","Story only","Composition only","Advisor only"])
+                if not i:
+                    continue
+                data["scopes"]=choices[i-1]
             elif choice == 4:
                 profile.pop("key", None)
                 data["enabled"] = False
@@ -1059,12 +1053,14 @@ def ai_settings():
 
 
 def run():
-    actions = {"Create edited clips": lambda: configure("edit"), "Train editing system": train,
-               "Evaluate results (read-only status)": status, "Provide publication feedback": feedback,
-               "Inspect training data": inspect_data, "Campaigns and presets": presets,
-               "Manage external assets": manage_assets, "Reuse previous session": lambda: presets(True),
-               "Retrieve generated video to Mac Downloads": retrieve, "Visual style editor": visual_styles,
-               "AI settings": ai_settings}
+    actions = {"Story Studio": lambda: visual_styles("story"), "Visual Studio": visual_styles,
+               "Composition Studio": lambda: visual_styles("composition"),
+               "Format Library": lambda: visual_styles("formats"),
+               "Analytics & Insights": lambda: visual_styles("insights"),
+               "Export edited clips": lambda: configure("edit"), "Manage external assets": manage_assets,
+               "Reuse previous session": lambda: presets(True),"Retrieve generated video to Mac Downloads": retrieve,
+               "Campaigns and presets": presets, "AI settings": ai_settings,
+               "Legacy publication feedback":feedback, "Inspect render history":inspect_data}
     code = 0
     while True:
         try:

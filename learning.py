@@ -1,7 +1,6 @@
-"""SQLite is the training record. Replay eligible rows so corrections replace old rewards."""
+"""Render provenance, publication feedback and immutable creative records."""
 import csv
 import json
-import random
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -21,6 +20,11 @@ def connect(path):
     db.row_factory = sqlite3.Row
     db.executescript("""
     PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS formats(id TEXT PRIMARY KEY, revision TEXT UNIQUE, body TEXT, archived INTEGER);
+    CREATE TABLE IF NOT EXISTS examples(id TEXT PRIMARY KEY, format TEXT REFERENCES formats(id), body TEXT, active INTEGER);
+    CREATE TABLE IF NOT EXISTS plans(variant_id TEXT PRIMARY KEY REFERENCES variants, body TEXT);
+    CREATE TABLE IF NOT EXISTS metrics(variant_id TEXT REFERENCES variants, video TEXT, measured TEXT,
+        period TEXT, audience TEXT, body TEXT, PRIMARY KEY(variant_id,measured,period,audience));
     CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, rules TEXT UNIQUE NOT NULL);
     CREATE TABLE IF NOT EXISTS variants(
         variant_id TEXT PRIMARY KEY, source_id TEXT, campaign INTEGER REFERENCES campaigns,
@@ -48,6 +52,7 @@ def register(db, rules, cfg, folder):
                     sum(cfg.get(k, {}).get("cost", 0) for k in ("asset", "footage"))
                     + sum(cfg[k]["asset"]["cost"] for k in ("music", "sfx") if k in cfg),
                     str(folder), snapshot(rules)))
+        db.execute("INSERT INTO plans VALUES (?,?)",(cfg["variant_id"],snapshot(cfg)))
 
 
 def reward(data, rules, asset_cost):
@@ -158,47 +163,6 @@ def import_feedback(db, rows):
                  snapshot(d), mature, *values))
             results.append(dict(variant_id=v["variant_id"], in_window=mature, basis=values[0], net=values[-1]))
     return results
-
-
-def choose(db, rules, presets, features, seed):
-    # One first publication per source segment. Later reposts stay visible for audit.
-    history = db.execute("""
-        SELECT * FROM (
-          SELECT v.*, f.net, f.mature, f.data,
-                 row_number() OVER(PARTITION BY source_id ORDER BY published, variant_id) AS position
-          FROM variants v JOIN campaigns ON campaign=id JOIN feedback f USING(variant_id)
-          WHERE rules=?
-        ) WHERE position=1 AND mature AND net IS NOT NULL ORDER BY variant_id""", (snapshot(rules),))
-    rows = [r for r in history if r["preset"] in presets]
-    arms = list(presets)
-    rng = random.Random(seed)
-    if len(rows) < 12 or len(set(r["preset"] for r in rows)) < 2:
-        return rng.choice(arms), "random", len(rows)
-    from mabwiser.mab import LearningPolicy, MAB
-    from sklearn.feature_extraction import DictVectorizer
-
-    decisions = [r["preset"] for r in rows]
-    # Explore new presets without allowing unobserved arms to win by default on negative returns.
-    supported = [a for a in arms if decisions.count(a) >= 3]
-    if len(supported) < 2 or rng.random() < .2:
-        return rng.choice(arms), "exploration", len(rows)
-    rows = [r for r in rows if r["preset"] in supported]
-    contextual = len(rows) >= 40
-    policy = LearningPolicy.LinGreedy(epsilon=0) if contextual else LearningPolicy.EpsilonGreedy(epsilon=0)
-    model = MAB(supported, policy, seed=seed)
-    x = future = None
-    if contextual:
-        contexts = []
-        for r in rows:
-            ctx = json.loads(r["features"])
-            if account := json.loads(r["data"]).get("account"):
-                ctx["account"] = account
-            contexts.append(ctx)
-        vectorizer = DictVectorizer(sparse=False)
-        x = vectorizer.fit_transform(contexts)
-        future = vectorizer.transform([features])
-    model.fit([r["preset"] for r in rows], [r["net"] for r in rows], x)
-    return model.predict(future), "contextual" if contextual else "mean net", len(rows)
 
 
 def status(db):

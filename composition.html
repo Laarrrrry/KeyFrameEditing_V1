@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Keyframe · Composition Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/timeline.css">
+  <script src="/common.js" defer></script>
+  <script src="/composition.js" defer></script>
+  <script src="/timeline.js" defer></script>
+</head>
+<body data-site="composition">
+<header>
+  <div class="identity"><strong>Keyframe</strong><h1>Composition Studio</h1></div>
+  <select id="clip" aria-label="Clip rank"></select>
+  <div class="actions">
+    <button id="formats">Format Library</button><button id="insights">Insights</button>
+    <button id="loadStory" class="secondary">Import plan</button><button id="download" class="primary">Save JSON</button>
+  </div>
+</header>
+<main id="timeline">
+  <aside>
+    <h2>Preview</h2>
+    <video controls playsinline id="screen" hidden></video>
+    <div class="actions"><button class="primary" id="movie">Preview all</button><button id="quality">Full quality</button><button id="audio">Audio</button></div>
+    <p role="status" id="result">Loading clip…</p>
+    <p id="chosen"></p>
+    <div id="evidence"></div>
+  </aside>
+  <section class="desk">
+    <div class="actions"><button id="rebuild">Rebuild from settings</button><button id="suggest" hidden>Suggest</button><button id="check" class="secondary">Validate</button></div>
+    <nav id="pages" aria-label="Editing tools"></nav>
+    <div id="tracks"></div>
+  </section>
+</main>
+<dialog id="workspace"><div class="row"><h2 id="heading"></h2><button id="dismiss">Close</button></div><p id="warning"></p><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

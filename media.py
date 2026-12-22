@@ -69,7 +69,7 @@ def story_lines(plan,s,line):
                 line(start,end,"Speech","{"+tags+extra+"}"+"".join(pieces))
 
 
-def splice(cmd,video,segments,frame):
+def splice(cmd,video,segments,frame,audio_only=False):
     """One bounded seek per occurrence, appended after the fixed split input."""
     graph,labels = [],[]
     for i,seg in enumerate(segments):
@@ -87,13 +87,23 @@ def splice(cmd,video,segments,frame):
             fade = min(.15,frames/90)
             v += f",fade=in:d={fade}"
             a += f",afade=in:d={fade}"
-        graph.append(v+f"[cut{i}]")
-        labels.append(f"[cut{i}]")
+        if not audio_only:
+            graph.append(v+f"[cut{i}]")
+            labels.append(f"[cut{i}]")
         if not frame:
             graph.append(a+f"[sound{i}]")
             labels.append(f"[sound{i}]")
-    graph.append("".join(labels)+f"concat=n={len(segments)}:v=1:a={int(not frame)}[joined]"+("" if frame else "[voice]"))
+    graph.append("".join(labels)+f"concat=n={len(segments)}:v={int(not audio_only)}:a={int(not frame)}"
+                 +("" if audio_only else "[joined]")+("" if frame else "[voice]"))
     return ";".join(graph)+";"
+
+
+def audio_preview(video,segments):
+    first=segments[0]
+    cmd=["ffmpeg","-v","error","-nostdin","-protocol_whitelist","file","-ss",str(first["start"]),
+         "-t",str(first["end"]-first["start"]),"-i",str(video)]
+    graph=splice(cmd,video,segments,False,True)
+    return cmd+["-filter_complex",graph[:-1],"-map","[voice]","-c:a","aac","voice.m4a"]
 
 
 def subtitles(path, config, cues):
@@ -169,6 +179,10 @@ def styled_video(cfg, s, width, height):
     x, y = s["x"]/100, s["y"]/100
     bg = "0x" + s["background"][1:]
     chain = "[0:v:0]fps=30,format=yuv420p,"
+    events=cfg.get("story",{}).get("events",[])
+    focus=[e for e in events if e["action"]=="focus"]
+    if focus:
+        chain+="split[primary][full];[primary]null,"
     if s["ratio"] != "original":
         ratio = s["ratio"].replace(":", "/")
         chain += (f"crop='2*trunc(min(iw,ih*({ratio}))/2)':'2*trunc(min(ih,iw/({ratio}))/2)':"
@@ -198,6 +212,23 @@ def styled_video(cfg, s, width, height):
         chain += (f"pad={w}:{panel+gap}:0:{0 if s['primary']=='top' else gap}:color={bg}[main];"
                   f"[1:V:0]fps=30,format=yuv420p,scale={w}:{other}:force_original_aspect_ratio=increase,"
                   f"crop={w}:{other},{gate}setsar=1[extra];{panels}vstack=shortest=1,")
+    if s["layout"]=="pip":
+        pw=2*round(w*(100-s["share"])/200)
+        ph=2*round(h*(100-s["share"])/200)
+        pos="0" if s["primary"]=="bottom" else "H-h"
+        chain+=f"null[canvas];[1:V:0]fps=30,scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},setsar=1[pip];[canvas][pip]overlay=W-w:{pos}:shortest=1,"
+    if focus:
+        enable="+".join(f"between(t,{e['at']},{e['until']})" for e in focus)
+        chain+=(f"null[normal];[full]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
+                f"setsar=1[focused];[normal][focused]overlay=shortest=1:enable='{enable}',")
+    for i,e in enumerate(events):
+        when=f"enable='between(t,{e['at']},{e['until']})'"
+        if e["action"]=="zoom":
+            z=1+e["level"]/100
+            chain+=(f"split[b{i}][z{i}];[z{i}]scale={2*round(w*z/2)}:{2*round(h*z/2)},crop={w}:{h},"
+                    f"setsar=1[c{i}];[b{i}][c{i}]overlay=shortest=1:{when},")
+        elif e["action"]=="accent":
+            chain+=f"eq=saturation={1+e['level']/100}:{when},"
     chain += f"eq=brightness={s['brightness']/100}:contrast={s['contrast']/100}:saturation={s['saturation']/100},"
     if s["temperature"]:
         t = s["temperature"]/500
@@ -226,7 +257,7 @@ def command(video, cfg, encoder, *, frame=False):
     offset = cfg.get("preview_offset", 0)
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-stats_period", "0.5", "-progress", "pipe:1",
            "-protocol_whitelist", "file", "-ss", str(cfg["start"]), "-t", str(d), "-i", str(video)]
-    split = cfg["layout"] == "split"
+    split = cfg["layout"] in ("split","pip")
     panel = h // 2 if split else h
     chain = f"[0:v:0]fps=30,format=yuv420p,scale={w}:{panel}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,"
     if split:
@@ -270,11 +301,13 @@ def command(video, cfg, encoder, *, frame=False):
     voice = "[voice]" if prefix else "[0:a:0]"
     chain += f"format=yuv420p[v];{voice}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d}"
     layers = [cfg[k] for k in ("music", "sfx") if k in cfg] if s else ([cfg] if "asset" in cfg else [])
+    if cfg.get("hits"):
+        layers=[x for x in layers if x["asset"]["kind"]!="sfx"]+cfg["hits"]
     for index, layer in enumerate(layers, cmd.count("-i")):
         asset = layer["asset"]
         kind = asset["kind"]
         music = kind == "music"
-        level = asset["volume"]
+        level = asset["volume"]*layer.get("gain",1)
         if s:
             level *= s[kind+"_level"]/100
         if music:
@@ -298,6 +331,9 @@ def command(video, cfg, encoder, *, frame=False):
         if music:
             if layer.get("start"):
                 chain += f"adelay={round(layer['start']*1000)}:all=1,"
+            for e in cfg.get("story",{}).get("events",[]):
+                if e["action"]=="music level":
+                    chain+=f"volume={e['level']/100}:enable='between(t,{e['at']},{e['until']})',"
             ratio = s["duck"] if s else 6
             chain += f"anull[bed];[bed][key]sidechaincompress=threshold=.035:ratio={ratio}:release=300"
         else:

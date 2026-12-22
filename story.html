@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Keyframe · Story Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/timeline.css">
+  <script src="/common.js" defer></script>
+  <link rel="stylesheet" href="/review.css">
+  <script src="/review.js" defer></script>
+  <script src="/story.js" defer></script>
+  <script src="/timeline.js" defer></script>
+</head>
+<body data-site="story">
+<header>
+  <div class="identity"><strong>Keyframe</strong><h1>Story Studio</h1></div>
+  <select id="clip" aria-label="Clip rank"></select>
+  <div class="actions">
+    <button id="formats">Format Library</button><button id="insights">Insights</button>
+    <button id="loadStory" class="secondary">Import plan</button><button id="download" class="primary">Save draft JSON</button>
+  </div>
+</header>
+<main id="timeline">
+  <section class="desk">
+    <div id="sourceDesk">
+      <div>
+        <h2>Original source <span id="clock"></span></h2>
+        <video controls playsinline id="original"></video>
+        <input type="range" id="scrub" step=".01" aria-label="Full source position">
+        <div class="actions" id="transport">
+          <button id="listen">Audio only</button>
+          <button id="prev">− 1 frame</button><button id="next">+ 1 frame</button>
+          <select id="speed" aria-label="Playback speed"><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select>
+        </div>
+        <div id="events" class="actions"></div>
+      </div>
+      <div><h2>Transcript · Shift-click a range</h2><div id="transcript"></div></div>
+    </div>
+    <div class="actions"><h2>Source timeline</h2><button id="all">Entire source</button><button id="window">Context</button><button id="zoom">Zoom at playhead</button></div>
+    <div id="lanes"></div>
+    <div class="actions"><button id="markA" class="secondary">Mark start</button><button id="markB" class="secondary">Mark end</button><span id="marks"></span></div>
+    <div class="actions" id="roles">Assign range</div>
+    <h2 id="total">Final story</h2><div id="order"></div>
+    <div id="selection" class="actions"></div>
+    <div class="actions"><button id="rebuild">Rebuild from settings</button><button id="suggest" hidden>Suggest</button><button id="check" class="secondary">Validate</button></div>
+    <nav id="pages" aria-label="Editing tools"></nav>
+    <div id="tracks"></div>
+  </section>
+  <aside>
+    <h2>Story format</h2>
+    <select id="mode" aria-label="Classification mode"><option value="local">Algorithm only</option><option value="manual">Manual</option><option value="ai">AI assisted</option></select>
+    <button id="classify" hidden>Ask AI to classify</button>
+    <p id="recommend"></p>
+    <div id="choices"></div>
+    <button id="create">+ Create or manage formats</button>
+    <p id="chosen"></p>
+    <button id="generate" class="secondary">Generate from selected format</button>
+    <h2>Arranged story preview</h2>
+    <video controls playsinline id="screen" hidden></video>
+    <div class="actions"><button class="primary" id="movie">Preview all</button><button id="quality">Full quality</button><button id="audio">Audio</button></div>
+    <p role="status" id="result">Loading clip…</p>
+    <label><input type="checkbox" id="example" checked> Use as an approved example</label>
+    <input id="reason" placeholder="Optional creative notes" aria-label="Creative notes">
+    <button id="complete" class="primary">Approve Story &amp; Continue</button>
+    <div id="handoff"></div>
+    <details><summary>Review metrics</summary><div id="metrics"></div></details>
+    <div id="evidence"></div>
+  </aside>
+</main>
+<dialog id="workspace"><div class="row"><h2 id="heading"></h2><button id="dismiss">Close</button></div><p id="warning"></p><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

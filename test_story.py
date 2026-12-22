@@ -44,6 +44,7 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(plan["duration"],7)
         self.assertTrue(all(not line["words"] for line in plan["dialogue"]))
         plan["editorial"] = [dict(purpose="hook",start=0,end=1,text="Look closer")]
+        plan=self.check(plan)
         self.assertEqual(plan,self.check(copy.deepcopy(plan)))
         plan["segments"].reverse()
         with self.assertRaisesRegex(ValueError,"Cuts changed"):

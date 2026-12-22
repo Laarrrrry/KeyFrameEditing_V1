@@ -1,0 +1,33 @@
+#timeline {grid-template-columns:minmax(0,1fr) 340px;padding:22px 3%;gap:28px;max-width:1820px}
+#timeline aside {gap:10px}
+#timeline aside>* {flex-shrink:0}
+#timeline h2 {margin:8px 0}
+#timeline #mode,#timeline #reason {width:100%;max-width:none}
+#sourceDesk {display:grid;grid-template-columns:3fr 2fr;gap:20px}
+#original {display:block;width:100%;height:30vh;background:black;border-radius:8px}
+#timeline #scrub {max-width:none;width:100%}
+#transcript {height:39vh;overflow:auto;background:var(--panel);border-radius:8px;padding:8px}
+#transcript button,#choices button {white-space:normal;text-align:left;justify-content:start;width:100%}
+#transcript .speaking {background:var(--tint);color:var(--mint)}
+#choices {max-height:220px;overflow:auto}
+#choices button {margin:5px 0;padding:10px;border:1px solid #444;display:grid}
+#choices small {white-space:normal}
+#timeline .actions {gap:5px;margin:6px 0}
+#lanes {position:relative;background:#33363d;border-radius:6px;overflow:hidden;max-height:240px;overflow-y:auto}
+.lane {height:27px;position:relative;border-bottom:1px solid #222}
+#lanes button,#order button {min-height:26px;overflow:hidden;font-size:12px;border-radius:4px;background:#50545c;color:white;padding:2px 7px}
+#lanes button {position:absolute;min-width:2px;justify-content:start}
+#timeline .cut {background:var(--role)!important;border:1px dashed white}
+#timeline .approved {border-style:solid}
+#timeline .picked {box-shadow:inset 0 0 0 2px white}
+#lanes i {width:9px;background:#ffffff50;cursor:ew-resize;position:absolute;top:0;bottom:0;left:0;touch-action:none}
+#lanes i:last-child {left:auto;right:0}
+#needle {position:absolute;width:2px;background:white;top:0;bottom:0;pointer-events:none}
+#order {position:relative;display:flex;gap:3px;overflow:auto;padding:4px 0}
+#order button {flex-shrink:0}
+#order .playing {outline:3px solid white}
+#timeline #speed {width:64px}
+#clock,#marks,#metrics,#events button,#recommend,#handoff {font-size:12px;color:var(--muted);line-height:1.6}
+#timeline #roles button {color:white;border-bottom:3px solid var(--role)}
+#chosen {position:sticky;top:0;background:var(--panel);padding:6px 0;z-index:1}
+@media(max-width:950px){#sourceDesk {display:block}#transcript {height:180px}#timeline aside {max-height:none}}

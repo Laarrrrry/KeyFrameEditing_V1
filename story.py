@@ -1,5 +1,6 @@
 """One source clock in seconds. Cuts and fades occupy whole output frames."""
 import hashlib
+from uuid import uuid4
 import json
 import re
 
@@ -168,6 +169,84 @@ def validate_cards(cards,spoken,d,s,rules):
             "Required speech cannot be suppressed")
 
 
+def anchors(plan, clip, groups, cards):
+    refs = {}
+    def add(key,label,a,b):
+        require(key not in refs,"Duplicate occurrence ID")
+        refs[key]=dict(label=label,start=a,end=b)
+    for seg in plan["segments"]:
+        key = seg["id"]
+        start = seg["output_start"]
+        add("segment/"+key,seg["role"]+" · "+key,start,seg["output_end"])
+        for i,event in enumerate([clip,*clip.get("signals",[]),*clip.get("audio_events",[])]):
+            t = event.get("matched_content_peak",event.get("peak",event.get("start")))
+            if number(t) and seg["start"]<=t<seg["end"]:
+                at = start+(t-seg["start"])
+                add(f"signal/{key}/{i}",event.get("metric") or event.get("label") or "Peak",at,at)
+        for mark in seg.get("markers",[]):
+            require(number(mark["source"]) and seg["start"]<=mark["source"]<seg["end"],"Marker outside cut")
+            at=start+(mark["source"]-seg["start"])
+            add("mark/"+key+"/"+mark["id"],mark["label"],at,at)
+    for card in cards:
+        card.setdefault("id",uuid4().hex)
+        add("card/"+card["id"],"Card · "+card["text"],card["start"],card["end"])
+    for g in groups:
+        timings={i:(a,b) for i,a,b in g["words"]}
+        g["tokens"]=[]
+        for i,word in enumerate(g["text"].split()):
+            key=hashlib.sha256(f"{g['key']}/{i}/{word}".encode()).hexdigest()[:24]
+            a,b=timings.get(i,(g["start"],g["end"]))
+            precision="word" if i in timings else "phrase"
+            add(key,word+" · "+precision,a,b)
+            g["tokens"].append(dict(id=key,text=word,start=a,end=b,precision=precision))
+    return refs
+
+
+def compose(plan,refs,treatment,rules,duration):
+    plan["anchors"]=refs
+    ids=set()
+    events=plan.setdefault("events",[])
+    require(len(events)<=64,"Too many events")
+    for event in events:
+        key=event.setdefault("id",uuid4().hex)
+        require(key not in ids,"Duplicate event")
+        ids.add(key)
+        ref=event["ref"]
+        if ref.startswith("role/"):
+            role=ref.split("/",1)[1]
+            matches=[x for x in plan["segments"] if x["role"]==role]
+            require(len(matches)==1,f"Select a specific occurrence for missing or ambiguous role {role}")
+            ref="segment/"+matches[0]["id"]
+        edge=event.get("edge","start")
+        require(edge in ("start","end") and (not ref or ref in refs),"Missing event anchor. Reassign or remove it")
+        offset=event.get("offset",0)
+        require(type(offset) in (float,int),"Invalid event offset")
+        at=(refs[ref][edge] if ref else 0)+offset
+        length=event["duration"]
+        level=event["level"]
+        require(number(at) and number(length) and 0<length and at+length<=duration+.00001
+                and number(level) and level<=100,"Event outside clip or strength range")
+        action=event["action"]
+        require(action in ("zoom","focus","accent","music level","sfx"),"Unsupported action")
+        blocked=set(rules.get("prohibited_edits",[]))
+        if action in ("zoom","accent"):
+            require("accent" not in blocked and (action!="accent" or "color" not in blocked),"Effect blocked")
+        if action in ("music level","sfx"):
+            require(action.split()[0] in treatment,"Choose a licensed track for "+action)
+        event.update(at=at,until=at+length)
+    hits=[e for e in events if e["action"]=="sfx"]
+    if hits:
+        base=treatment["sfx"]
+        treatment["hits"]=[dict(asset=base["asset"],event=dict(at=e["at"]),gain=e["level"]/100,
+                                length=min(base["asset"]["duration"],e["duration"])) for e in hits]
+
+
+def approval(plan):
+    body=[[(x["id"],x["role"],float(x["start"]),float(x["end"])) for x in plan["segments"]],
+          [(x["id"],x["text"],float(x["start"]),float(x["end"]),x["purpose"]) for x in plan["editorial"] if not x.get("disabled")]]
+    return hashlib.sha256(json.dumps(body).encode()).hexdigest()
+
+
 def build(data,s,rules,platform,profile,library,footage,plan=None):
     """Compile only validated decisions. Never execute saved paths, graphs or commands."""
     clip = data["highlight"]
@@ -200,6 +279,17 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
     require(plan["overrides"].keys() <= {g["key"] for g in groups},"Orphan dialogue edits. Restore cuts or clear corrections")
     spoken = [g for g in groups if not g.get("disabled")]
     cards = [c for c in plan["editorial"] if not c.get("disabled")]
+    # Card segment offsets survive reordering, but never drift into a different occurrence.
+    for card in cards:
+        if card.get("segment"):
+            seg=next((x for x in segments if x["id"]==card["segment"]),None)
+            require(seg is not None,"Missing commentary segment")
+            old=card.get("origin",seg["output_start"])
+            require(number(old) and number(card["start"]) and number(card["end"]),"Invalid card timing")
+            shift=seg["output_start"]-old
+            card.update(start=card["start"]+shift,end=card["end"]+shift,origin=seg["output_start"])
+            require(seg["output_start"]<=card["start"]<card["end"]<=seg["output_end"]+.000001,
+                    "Commentary outside attached segment")
     validate_cards(cards,spoken,d,s,rules)
     require(spoken or not rules.get("required_captions"),"Missing required dialogue")
     def mapped(t):
@@ -226,7 +316,7 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
             tags.add(data["settings"]["profile"])
         tags.update(clip.get("vibes",[]))
         for kind in ("music","sfx","footage"):
-            if s[kind] or (kind=="sfx" and hits) or (kind=="footage" and s["layout"]!="split"):
+            if s[kind] or (kind=="sfx" and hits) or (kind=="footage" and s["layout"] not in ("split","pip")):
                 continue
             choices = footage.values() if kind=="footage" else [v["asset"] for k,v in presets.items() if k.startswith(kind+"/")]
             scores = []
@@ -259,17 +349,20 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
         require(a<b,"Empty music cue")
         treatment["music"].update(start=a,end=b)
     require(cues.get("footage_start",0)<cues.get("footage_end",d),"Empty footage cue")
+    compose(plan,anchors(plan,clip,spoken,cards),treatment,rules,d)
     mapping = [[x["id"],x["start"],x["end"]] for x in segments]
     if plan.get("mapping",mapping)!=mapping:
-        require(not (cards or cues or any("start" in p or "end" in p for p in plan["overrides"].values())),
+        require(not (any(not c.get("segment") for c in cards) or cues or any(not e["ref"] for e in plan["events"]) or any("start" in p or "end" in p for p in plan["overrides"].values())),
                 "Cuts changed. Review output cues and captions, then confirm output timing")
     plan.update(mapping=mapping,settings=s,resolved=True,duration=d,dialogue=groups,review=notes,
                 narrative_id=data["candidate"]["id"] if data["candidate"] else None)
+    if plan.get("approved_story")!=approval(plan):
+        plan.pop("approved_story",None)
     return dict(treatment,story=plan,duration=d,start=segments[0]["start"],captions=bool(spoken or cards),
                 style=dict(settings=s)), spoken, notes
 
 
-def suggest(data,plan,rules,assets,feedback,config,card=None):
+def suggest(data,plan,rules,assets,examples,config,card=None,stage="both"):
     """Only accept allowed changes to the current draft."""
     if card is not None:
         require(type(card) is int and 0 <= card < len(plan["editorial"]), "Invalid commentary index")
@@ -287,8 +380,16 @@ def suggest(data,plan,rules,assets,feedback,config,card=None):
     using zero-based dialogue indices and zero-based word keys mapped to palette names. Consider negation,
     context and word signals). Optional assets maps music, footage or sfx to eligible IDs. Respect locks.
     When rewrite is an index return only reason and replacement text for that editorial caption as text."""
-    payload = dict(evidence=data if s["use_profile"] else dict(data,settings=None),plan=plan,campaign=rules,
-                   assets=assets,feedback=feedback,rewrite=card)
+    task += """ Use the selected formats and approved examples as creative guidance only. Respect explicit
+    instructions first. For story, use the selected format principles to decide what the hook reveals,
+    the necessary context, optional buildup, payoff and optional final reaction. Preserve causality.
+    Include commentary only when it adds narrative information supported by evidence.
+    For composition propose optional events array with ref from anchors, edge start/end,
+    offset in seconds, positive duration, level 0-100, action zoom, focus, accent, music level or sfx.
+    Only use audio actions with selected assets. Stay inside the output duration. Only edit the requested stage."""
+    brief={k:v for k,v in plan.items() if k not in ("context","source_video")}
+    payload = dict(stage=stage,evidence=data if s["use_profile"] else dict(data,settings=None),plan=brief,campaign=rules,
+                   assets=assets,examples=examples,rewrite=card)
     answer = ai.ask(config, task, payload)
     reason = answer["reason"]
     require(isinstance(reason,str) and 0<len(reason)<=3000,"Invalid assessment")
@@ -298,22 +399,25 @@ def suggest(data,plan,rules,assets,feedback,config,card=None):
         return
     if s["reject"] and answer.get("reject") is True:
         raise ValueError("AI recommends rejection. "+reason)
-    if (s["arrangement"]=="AI" and answer.get("segments") and not plan["overrides"]
+    if (stage!="composition" and s["arrangement"]=="AI" and answer.get("segments") and not plan["overrides"]
             and not plan["editorial"] and not plan.get("lock_cuts")):
         plan["segments"] = answer["segments"]
-        if not plan["cues"]:
+        if not plan["cues"] and not plan.get("events"):
             plan.pop("mapping",None)
-    elif s["semantic"]:
+    elif stage!="story" and s["semantic"]:
         for entry in answer.get("emphasis",[]):
             key = plan["dialogue"][entry["line"]]["key"]
             colors = entry["colors"]
             allowed = {v.split("=")[0] for v in s["palette"].split()}
             require(len(colors)<=s["highlights"] and set(colors.values())<=allowed,"Invalid emphasis")
             plan["overrides"].setdefault(key,dict(colors=colors))
-    if s["editorial"] in ("mixed","AI"):
+    if stage!="composition" and s["editorial"] in ("mixed","AI"):
         for item in answer.get("editorial",[]):
             plan["editorial"].append({k:item[k] for k in ("start","end","text","purpose")})
-    if s["auto_assets"]:
+    if stage=="composition":
+        for event in answer.get("events",[]):
+            plan["events"].append({k:event[k] for k in ("ref","edge","offset","duration","level","action")})
+    if stage!="story" and s["auto_assets"]:
         for kind,key in answer.get("assets",{}).items():
             require(kind in ("music","sfx","footage") and key in assets[kind],"Unknown asset suggestion")
             if not s[kind]:
