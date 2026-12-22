@@ -115,6 +115,13 @@ async function applyVersions(next,loaded){
 async function openWorkspace(mode){
   if(!workspace.open)workspace.showModal();
   content.replaceChildren();
+  workspace.classList.toggle("newStory",mode==="newStory");
+  $("#warning").textContent="";
+  if(mode==="newStory"){
+    $("#heading").textContent="New story format";
+    storyFormatForm().focus();
+    return;
+  }
   $("#heading").textContent=mode==="formats"?"Format Library":"Analytics & Insights";
   await safe(async()=>{
     const catalog=await api("library");
@@ -122,16 +129,53 @@ async function openWorkspace(mode){
     if(mode==="formats")formatPanel();else await analyticsPanel();
   });
 }
+function storyFormatForm(){
+  const form=el("form","","row"), label=el("label","Format name");
+  const name=el("input"), save=el("button","Create format","primary");
+  name.required=true;
+  name.maxLength=80;
+  name.placeholder="e.g. Quick highlights";
+  label.append(name);
+  form.append(label,save);
+  content.append(form);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if(save.disabled)return;
+    safe(async()=>{
+      if(!name.value.trim())throw Error("Enter a format name");
+      save.disabled=true;
+      try{
+        const plan=stage==="story"?currentPlan():null;
+        const cuts=plan?.segments.map(({role,start,end})=>({role,start,end}));
+        const entry=await api("format",{kind:"story",name:name.value.trim(),cuts});
+        library[entry.id]=entry;
+        if(stage==="story"){
+          const next={...refs,story:entry.id};
+          delete next.combined;
+          await applyVersions(next,plan);
+        }else{
+          await openWorkspace("formats");
+          $("#storySelection").value=entry.id;
+        }
+        notice("Created "+entry.name);
+      }finally{save.disabled=false;}
+    });
+  };
+  return name;
+}
 function formatPanel(){
+  content.append(el("h3","New story format"));
+  storyFormatForm();
   if(stage==="visual"){
     content.append(el("h3","Core Presets · select, then save a new version without a parent"));
     const presets=section();
     for(const v of starters)control(presets,v.name,()=>{choose(v);workspace.close();});
   }
   content.append(el("h3","My Formats"));
-  if(!Object.keys(library).length)content.append(el("p","No custom formats yet. Name your first format below and save a version."));
+
   const r=section(),selectors={};
   for(const k of kinds) selectors[k]=selectFormat(r,k,refs[k]);
+  selectors.story.id="storySelection";
   const components=()=>Object.fromEntries(kinds.slice(0,3).map(k=>[k,selectors[k].value]).filter(x=>x[1]));
   selectors.combined.onchange=()=>{
     const x=library[selectors.combined.value];
@@ -139,6 +183,9 @@ function formatPanel(){
   };
   for(const k of kinds.slice(0,3))selectors[k].onchange=()=>selectors.combined.value="";
   control(r,"Apply selection",()=>applyVersions({...components(),...(selectors.combined.value?{combined:selectors.combined.value}:{})}));
+  const advanced=el("details");
+  advanced.append(el("summary","Advanced · edit settings, manage versions and backups"));
+  content.append(advanced);
   content.append(el("p","Save components from the current inspector or open clip. Select a parent to create a version. Duplicate to start a separate family."));
   const form=section(), values={target:{}};
   const kind=editor(form,"Library",values,"kind",stage,kinds);
@@ -202,6 +249,7 @@ function formatPanel(){
     file.onchange=()=>safe(async()=>{await api("restore",JSON.parse(await file.files[0].text()));await openWorkspace("formats");});
     file.click();
   });
+  while(advanced.nextSibling)advanced.append(advanced.nextSibling);
   content.append(el("h3","My Examples"));
   const exampleFilter=el("select");
   exampleFilter.add(new Option("All examples",""));

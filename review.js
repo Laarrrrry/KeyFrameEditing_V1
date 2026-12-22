@@ -389,7 +389,7 @@ async function generate(item){
 }
 mode.onchange=()=>{$("#classify").hidden=mode.value!=="ai";refreshReview().catch(fail);};
 $("#classify").onclick=()=>refreshReview(true).catch(fail);
-$("#create").onclick=()=>openWorkspace("formats");
+$("#create").onclick=()=>openWorkspace("newStory");
 $("#generate").onclick=()=>generate(review().items.find(x=>x.id===refs.story));
 $("#complete").onclick=async()=>{
   if(!refs.story&&$("#example").checked)return fail(Error("Select a Story format to save an example."));

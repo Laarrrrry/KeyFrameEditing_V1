@@ -27,6 +27,25 @@ def resolve(items, refs):
     return styles.validate(settings)
 
 
+def story_defaults(cuts):
+    """Capture pacing without storing source timestamps or dialogue."""
+    settings = {"arrangement": "story"}
+    if not cuts:
+        return settings
+    durations = {}
+    for cut in cuts:
+        length = cut["end"] - cut["start"]
+        require(0 < length <= 86400, "Check segment duration")
+        role = cut["role"]
+        durations[role] = durations.get(role, 0) + length
+    durations["target"] = sum(durations.values())
+    for key in ("hook", "context", "payoff", "target"):
+        if key in durations:
+            low, high = styles.FIELDS[key][2:4]
+            settings[key] = max(low, min(high, round(durations[key])))
+    return settings
+
+
 def save(db,data):
     items = catalog(db)
     name,kind = data["name"].strip(),data["kind"]
@@ -45,7 +64,9 @@ def save(db,data):
         entry["refs"]=data["refs"]
         entry["settings"]=resolve(items,entry["refs"])
     else:
-        s = styles.validate(data["settings"])
+        settings = (story_defaults(data.get("cuts")) if kind == "story" and "settings" not in data
+                    else data["settings"])
+        s = styles.validate(settings)
         entry["settings"]={k:s[k] for k in FIELDS[kind]}
     if kind=="composition":
         entry["rules"]=data.get("rules",[])

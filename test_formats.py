@@ -18,6 +18,17 @@ class Formats(unittest.TestCase):
     def setUp(self):
         self.db=self.enterContext(closing(learning.connect(":memory:")))
 
+    def test_name_only_story_format(self):
+        first=formats.save(self.db,dict(kind="story",name="Highlights"))
+        self.assertEqual(first["settings"]["arrangement"],"story")
+        cuts=[dict(role="hook",start=5,end=7),dict(role="context",start=0,end=5)]
+        second=formats.save(self.db,dict(kind="story",name="Quick",cuts=cuts))
+        self.assertEqual(second["settings"]["target"],7)
+        self.assertEqual(second["settings"]["hook"],2)
+        self.assertEqual(second["settings"]["context"],5)
+        self.assertNotIn("cuts",second)
+        self.assertEqual(formats.catalog(self.db)[first["id"]]["settings"],first["settings"])
+
     def test_versioning(self):
         db=self.db
         refs={k:formats.save(db,dict(name=k,kind=k,settings={}))["id"] for k in formats.FIELDS}
