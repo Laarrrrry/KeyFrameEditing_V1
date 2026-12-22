@@ -74,7 +74,7 @@ async function runStory(mode,card,imported) {
     result.textContent="Validated · review the sequence before publishing";
     if(["movie","audio","quality","region"].includes(mode)) {
       result.textContent="Rendering preview…";
-      blobTo($("#screen"),await api(mode,{index,plan:response.plan,at:regionAt}));
+      blobTo($("#screen"),await renderProgress(mode,{index,plan:response.plan,at:mode==="region"?regionAt:0},result));
       result.textContent="Preview ready";
       const player=$("#screen");
       player.ontimeupdate=()=>{
@@ -136,8 +136,9 @@ async function init(){
   $("#suggest").hidden=!info.scopes.includes(stage);
   info.clips.forEach((c,i)=>$("#clip").add(new Option("Rank "+c.rank+" · "+c.duration.toFixed(2)+"s",i)));
   $("#clip").onchange=e=>{
+    if(pending()&&!confirm("Switch candidates with unsaved work?")){e.target.value=index;return;}
     if(stage==="story")review().refs=refs;
-    index=+e.target.value;
+    index=+e.target.value;activeProject=null;titleProject();
     if(stage==="story")refs=review()?.refs||{};
     if(stage==="story") startReview();
     $("#screen").pause();
@@ -148,7 +149,12 @@ async function init(){
     result.textContent="";
     if(currentPlan()) renderTracks(); else runStory("new");
   };
+  if(info.project){
+    index=Math.max(0,info.clips.findIndex(x=>x.rank===(info.project.plan.rank||info.project.plan.candidate)));
+    $("#clip").value=index;
+  }
   if(stage==="story") startReview();
-  await runStory("new");
+  if(!info.project)await runStory("new");
+  initProject();
 }
 init().catch(e=>result.textContent=e.message);

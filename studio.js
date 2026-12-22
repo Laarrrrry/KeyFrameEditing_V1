@@ -170,7 +170,7 @@ function travel(from,to) {
 }
 function choose(s, force=false) {
   if(!force && dirty && !confirm("Discard unsaved adjustments?")) return;
-  selected=s; refs={}; $("#chosen").textContent="";
+  selected=s; delete refs.visual;delete refs.combined; $("#chosen").textContent="";
   undo=[]; redo=[];
   base=s?s.settings:{...starters[0].settings,layout:"fit"};
   replaceDraft(base);
@@ -375,10 +375,25 @@ async function init() {
   const current=info.styles.find(s=>s.name===info.current);
   choose(current||(info.split?starters[2]:starters[0]));
   showClip();
-
+  initProject();
+  if(info.scopes.includes("visual"))$("#mine").before(button("Suggest visual edits",async()=>{
+    if(!confirm("Send visual settings, highlight metadata and available approved examples to "+info.ai.root+"?"))return;
+    const reply=await api("visual-suggestion",{index,format:refs.visual,settings:draft,destination:info.ai});
+    for(const [key,value] of Object.entries(reply.settings)){
+      if(draft[key]!==value&&confirm(reply.examples+" approved examples used. "+reply.reason+"\n"+key+" · "+draft[key]+" → "+value+"?"))
+        change(key,value);
+    }
+    controls();
+  }));
+  const catalog=await api("library");
+  library=catalog.items;
+  for(const item of Object.values(library))if(item.kind==="visual"&&!item.archived)
+    $("#mine").append(action(label(item),()=>{const next={...refs,visual:item.id};delete next.combined;applyVersions(next);}));
+  if(!$("#mine").children.length)$("#mine").textContent="No custom formats yet";
   if(["formats","insights"].includes(info.workspace)) openWorkspace(info.workspace);
   $("#clip").onchange=e=>{
-    index=+e.target.value;
+    if(pending()&&!confirm("Discard unsaved visual changes?")){e.target.value=index;return;}
+    index=+e.target.value;activeProject=null;visualPlan=null;refs={};titleProject();
     showClip(); controls();
   };
   $("#undo").onclick=()=>travel(undo,redo);

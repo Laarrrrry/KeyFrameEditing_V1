@@ -1,5 +1,6 @@
 """One FFmpeg pass per edit. libass handles text shaping and layout."""
 import json
+import labels
 import subprocess
 from fractions import Fraction
 
@@ -20,7 +21,7 @@ def story_lines(plan,s,line):
     cards = [c for c in plan["editorial"] if not c.get("disabled")]
     for editorial,items in ((False,plan["dialogue"]),(True,cards)):
         for item in items:
-            if item.get("disabled"):
+            if item.get("disabled") or editorial and labels.EMOJI.search(item["text"]):
                 continue
             a,b = item["start"],item["end"]
             def option(key,card):
@@ -100,7 +101,7 @@ def splice(cmd,video,segments,frame,audio_only=False):
 
 def audio_preview(video,segments):
     first=segments[0]
-    cmd=["ffmpeg","-v","error","-nostdin","-protocol_whitelist","file","-ss",str(first["start"]),
+    cmd=["ffmpeg","-v","error","-progress","pipe:1","-nostdin","-protocol_whitelist","file","-ss",str(first["start"]),
          "-t",str(first["end"]-first["start"]),"-i",str(video)]
     graph=splice(cmd,video,segments,False,True)
     return cmd+["-filter_complex",graph[:-1],"-map","[voice]","-c:a","aac","voice.m4a"]
@@ -144,6 +145,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         line(0, config["duration"], "Brand", r"\N".join(config["overlays"]))
     if config.get("story"):
         story_lines(config["story"],s,line)
+        for i,card in labels.graphics(config["story"]):
+            labels.paint(path.parent/f"label{i}.png",card,s)
         path.write_text("".join(rows))
         return
     # Group adjacent timed words without interpolating timestamps across gaps.
@@ -293,6 +296,11 @@ def command(video, cfg, encoder, *, frame=False):
             chain += f"setpts=PTS+{offset}/TB,ass=display.ass,setpts=PTS-STARTPTS,"
         else:
             chain += "ass=display.ass,"
+    if cfg.get("story"):
+        for i,card in labels.graphics(cfg["story"]):
+            a,b=float(card["start"]),float(card["end"])
+            chain += (f"null[base{i}];movie=label{i}.png,scale={w}:{h},format=rgba[icon{i}];"
+                      f"[base{i}][icon{i}]overlay=repeatlast=1:enable='gte(t,{a})*lt(t,{b})',")
     if prefix:
         chain = prefix + chain.replace("[0:v:0]","[joined]")
     if frame:

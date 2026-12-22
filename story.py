@@ -147,20 +147,20 @@ def validate_cards(cards,spoken,d,s,rules):
         for item in items:
             a,b,t = item["start"],item["end"],item["text"]
             require(number(a) and number(b) and a < b <= d and isinstance(t,str) and t.strip()
-                    and len(t) <= 2000 and t.replace("\n"," ").isprintable(),"Invalid caption time or text")
+                    and len(t) <= 2000 and t.replace("\n"," ").replace("\u200d","").isprintable(),"Invalid caption time or text")
             if layer == "editorial":
                 require(item["purpose"] in [v.strip() for v in s["purposes"].split(",")]
-                        and len(t)<=s["characters"] and s["shortest"]-.001 <= 10*(b-a) <= s["longest"]+.001,
+                        and len(t)<=s["characters"] and (item.get("timing") or s["shortest"]-.001 <= 10*(b-a) <= s["longest"]+.001),
                         "Check commentary purpose, length and duration")
             require(not any(editing.contains(t,w) for w in rules.get("prohibited_words",[])), "Prohibited caption")
             styles.validate({k:item[k] for k in ("font","font_size","text_color","animation","caption_x","caption_y") if k in item})
             for k,color in item.get("colors",{}).items():
                 require(k.isdigit() and int(k)<len(t.split()) and (color in palette or
                         re.fullmatch("#[0-9A-Fa-f]{6}",color)), "Check word index or color")
-    for i,card in enumerate(cards):
+    for card in cards:
         def overlaps(line):
             return card["start"] < line["end"] and card["end"] > line["start"]
-        require(not any(overlaps(other) for other in cards[:i]),"Overlapping commentary")
+        require(type(card.get("emoji_scale",100)) is int and 40<=card.get("emoji_scale",100)<=250,"Emoji size must be 40–250%")
         for line in spoken:
             if overlaps(line) and s["collision"] != "hide speech":
                 require(s["collision"] != "pauses" and abs(line.get("caption_y",s["caption_y"])-
@@ -280,8 +280,22 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
     spoken = [g for g in groups if not g.get("disabled")]
     cards = [c for c in plan["editorial"] if not c.get("disabled")]
     # Card segment offsets survive reordering, but never drift into a different occurrence.
+    points=anchors(plan,clip,spoken,[]) if any(x.get("timing")=="event" for x in cards) else {}
     for card in cards:
-        if card.get("segment"):
+        timing=card.get("timing","legacy")
+        require(timing in ("legacy","entire","segment","custom","event"),"Unknown label timing")
+        if timing=="entire":
+            card.update(start=0,end=d)
+        elif timing=="event":
+            anchor=points.get(card.get("anchor"))
+            require(anchor,"Missing label event. Reassign the label")
+            start=anchor["start"]+card.get("offset",0)
+            card.update(start=start,end=start+card.get("length",1))
+        elif timing=="segment":
+            target=next((x for x in segments if x["id"]==card.get("segment")),None)
+            require(target,"Missing label segment. Reassign the label")
+            card.update(start=target["output_start"],end=target["output_end"])
+        elif timing=="legacy" and card.get("segment"):
             seg=next((x for x in segments if x["id"]==card["segment"]),None)
             require(seg is not None,"Missing commentary segment")
             old=card.get("origin",seg["output_start"])
@@ -352,7 +366,7 @@ def build(data,s,rules,platform,profile,library,footage,plan=None):
     compose(plan,anchors(plan,clip,spoken,cards),treatment,rules,d)
     mapping = [[x["id"],x["start"],x["end"]] for x in segments]
     if plan.get("mapping",mapping)!=mapping:
-        require(not (any(not c.get("segment") for c in cards) or cues or any(not e["ref"] for e in plan["events"]) or any("start" in p or "end" in p for p in plan["overrides"].values())),
+        require(not (any(not c.get("segment") and c.get("timing") not in ("event","entire") for c in cards) or cues or any(not e["ref"] for e in plan["events"]) or any("start" in p or "end" in p for p in plan["overrides"].values())),
                 "Cuts changed. Review output cues and captions, then confirm output timing")
     plan.update(mapping=mapping,settings=s,resolved=True,duration=d,dialogue=groups,review=notes,
                 narrative_id=data["candidate"]["id"] if data["candidate"] else None)
@@ -383,7 +397,10 @@ def suggest(data,plan,rules,assets,examples,config,card=None,stage="both"):
     task += """ Use the selected formats and approved examples as creative guidance only. Respect explicit
     instructions first. For story, use the selected format principles to decide what the hook reveals,
     the necessary context, optional buildup, payoff and optional final reaction. Preserve causality.
-    Include commentary only when it adds narrative information supported by evidence.
+    Use only the aspects listed in an example's focus. Preserve existing labels, locks and manual colors.
+    Include commentary only when it adds narrative information supported by evidence. Use graphical emoji
+    when appropriate to the examples. For persistent headlines set timing to entire. For a whole occurrence
+    set timing to segment and supply its segment ID. For custom timing use output start and end seconds.
     For composition propose optional events array with ref from anchors, edge start/end,
     offset in seconds, positive duration, level 0-100, action zoom, focus, accent, music level or sfx.
     Only use audio actions with selected assets. Stay inside the output duration. Only edit the requested stage."""
@@ -413,7 +430,8 @@ def suggest(data,plan,rules,assets,examples,config,card=None,stage="both"):
             plan["overrides"].setdefault(key,dict(colors=colors))
     if stage!="composition" and s["editorial"] in ("mixed","AI"):
         for item in answer.get("editorial",[]):
-            plan["editorial"].append({k:item[k] for k in ("start","end","text","purpose")})
+            fields=("start","end","text","purpose","timing","segment","emoji_scale")
+            plan["editorial"].append({k:item[k] for k in fields if k in item})
     if stage=="composition":
         for event in answer.get("events",[]):
             plan["events"].append({k:event[k] for k in ("ref","edge","offset","duration","level","action")})

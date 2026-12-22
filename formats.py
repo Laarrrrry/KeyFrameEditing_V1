@@ -79,18 +79,25 @@ def examples(db):
 
 def approve(db,plan,context,video,data):
     kind=data["stage"]
-    require(kind in ("story","composition"),"Select an example type")
+    require(kind in ("story","composition","visual"),"Select an example type")
     key=plan.get("formats",{}).get(kind,{}).get("id")
     require(key in catalog(db),f"Save or select a {kind} format first")
-    if kind=="composition" and data.get("active"):
+    if kind=="composition" and data.get("active") and not data.get("independent"):
         require("story" in plan["formats"] and "visual" in plan["formats"] and plan.get("approved_story"),"Approve the story and choose a visual format")
     entry=dict(kind=kind,context=context,video=str(video),plan=plan,notes=data.get("notes",""),
-               evaluation=data.get("evaluation",""))
+               evaluation=data.get("evaluation",""),focus=data.get("focus",[]),state=data.get("state","approved" if data.get("active") else "draft"))
+    if data.get("replace"):
+        cursor=db.execute("UPDATE examples SET format=?, body=?, active=? WHERE id=? AND format=?",
+                          (key,json.dumps(entry),int(data.get("active") is True),data["replace"],key))
+        require(cursor.rowcount==1,"Example no longer matches this version")
+        return
     db.execute("INSERT INTO examples VALUES (?,?,?,?)",
                (uuid4().hex,key,json.dumps(entry),int(data.get("active") is True)))
 
 
 def guidance(db,key,settings,context=None):
+    if catalog(db).get(key,{}).get("archived",True):
+        return []
     matches=[e for e in examples(db) if e["active"] and e["format"]==key]
     matches.sort(key=lambda e:narrative.relevance(e,settings,context),reverse=True)
     result=[]
@@ -98,6 +105,16 @@ def guidance(db,key,settings,context=None):
         p=e["plan"]
         sample=dict(notes=e["notes"],segments=p["segments"],editorial=p["editorial"],
                     transcript=" ".join(g["text"] for g in p["dialogue"])[:1200])
+        focus=e.get("focus",[])
+        if e["kind"]=="story" and focus:
+            sample["focus"]=focus
+            if "arrangement" not in focus:
+                sample["segments"]=[x for x in p["segments"] if x["role"] in focus]
+            if "commentary" not in focus:
+                sample["editorial"]=[x for x in p["editorial"] if ("persistent" in focus and x.get("timing")=="entire")
+                                     or ("emoji" in focus and any(ord(t)>65535 for t in x["text"]))]
+        if e["kind"]=="visual":
+            sample=dict(notes=e["notes"],settings={k:p["settings"][k] for k in FIELDS["visual"]})
         if e["kind"]=="composition":
             sample.update(events=p.get("events",[]),emphasis=[(g["text"],g["colors"]) for g in p["dialogue"] if g["colors"]],
                           cues=p["cues"])

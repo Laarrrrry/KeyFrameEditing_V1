@@ -202,7 +202,7 @@ def plan_batch(args, db, folder, analysis):
     return experiments, jobs
 
 
-def batch(db, experiments, jobs, started):
+def batch(db, experiments, jobs, started, report=None):
     for experiment, details in experiments.items():
         experiment.mkdir(parents=True)
         save(experiment / "experiment.json", details)
@@ -224,6 +224,8 @@ def batch(db, experiments, jobs, started):
                 effect = cfg["preset"].partition("/")[0]
                 with progress(f"{i}/{len(jobs)} Render {effect}", cfg["duration"], 1) as current:
                     def advance(seconds):
+                        if report:
+                            report(done+seconds,total,dest)
                         current.update(max(0, seconds-current.n))
                         overall.update(max(0, done+seconds-overall.n))
 

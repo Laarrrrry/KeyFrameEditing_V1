@@ -151,3 +151,15 @@ dialog .actions {margin-top:8px}
 #workspace td,#workspace th {padding:8px;border-bottom:1px solid var(--line);text-align:left;max-width:210px;overflow-wrap:anywhere}
 #warning {color:#ffcf75}
 #chosen {font-size:12px;overflow-wrap:anywhere;color:var(--mint)}
+.projectBar {display:flex;align-items:center;gap:8px;padding:8px 2%;background:#1b1e23;flex-wrap:wrap}
+.projectBar strong,.projectBar small {max-width:20vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.projectBar small {margin-right:auto}
+.projectBar button:last-child {color:var(--mint)}
+.projectDialog {width:min(850px,95vw);color:var(--ink);max-height:90vh;overflow:auto;overflow-wrap:anywhere}
+.projectDialog section {padding:15px 0;border-top:1px solid var(--line)}
+.projectDialog button,.projectDialog label {display:inline-flex;margin:6px}
+.projectDialog video {display:block;max-height:70vh;max-width:100%;margin:auto}
+body[data-site=visual] main {height:calc(100dvh - 114px)}
+.tools .actions {flex-wrap:wrap}
+#mine button {white-space:normal}
+@media(max-width:1050px){body[data-site=visual] main {height:auto}}

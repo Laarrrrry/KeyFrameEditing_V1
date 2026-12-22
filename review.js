@@ -203,6 +203,26 @@ $("#marks").textContent=key+" "+stamp(x[key]);
     }
   });
   $("#total").textContent="Final story · "+(frames/30).toFixed(2)+"s";
+  const labelTrack=$("#labelTrack");
+  labelTrack.replaceChildren();
+  let cursor=0;
+  const ranges=new Map(cuts.map(x=>{
+    const start=cursor;cursor+=Math.round((x.end-x.start)*30)/30;
+    return [x.id,[start,cursor]];
+  }));
+  p.editorial.forEach((item,i)=>{
+    let start=item.start,end=item.end;
+    if(item.timing==="entire"){start=0;end=cursor;}
+    if(item.timing==="segment")[start,end]=ranges.get(item.segment)||[0,0];
+    if(item.timing==="event"&&p.anchors[item.anchor]){start=p.anchors[item.anchor].start+item.offset;end=start+item.length;}
+    const bar=action(end<=start?"Reassign label":item.text||"New label",()=>{
+      [...$("#pages").children].find(x=>x.textContent==="Commentary").click();
+      $("#label-"+i)?.scrollIntoView({block:"center"});
+    });
+    bar.style.marginLeft=100*start/cursor+"%";
+    bar.style.width=(end<=start?100:100*(end-start)/cursor)+"%";
+    labelTrack.append(bar);
+  });
   const needle=el("div");needle.id="needle";lanes.append(needle);tick();
 }
 
@@ -288,7 +308,7 @@ $("#classify").onclick=()=>refreshReview(true).catch(fail);
 $("#create").onclick=()=>openWorkspace("formats");
 $("#generate").onclick=()=>generate(review().items.find(x=>x.id===refs.story));
 $("#complete").onclick=async()=>{
-  if(!refs.story)return fail(Error("Save or select a Story format first."));
+  if(!refs.story&&$("#example").checked)return fail(Error("Select a Story format to save an example."));
   document.body.inert=true;
   try{
     const plan=currentPlan();
@@ -296,11 +316,12 @@ $("#complete").onclick=async()=>{
     const response=await api("approve",{index,plan,stage,refs,complete:true,active:$("#example").checked,
       notes:$("#reason").value,seconds:Math.round((Date.now()-review().started)/1000)});
     stories.set(draftKey(),response);renderTracks();
-    result.textContent="Approved and saved";
-    $("#handoff").textContent="In Visual Studio open Format Library → Preview story with current look. In Composition Studio choose Load clip on the same rank.";
+    result.textContent="Story approved";
+    $("#handoff").textContent="Use Save & Continue to Visual to carry this storyboard forward.";
     if(index+1<info.clips.length)$("#handoff").append(action("Continue to next candidate",()=>{
       $("#clip").value=index+1;$("#clip").dispatchEvent(new Event("change"));
     }));
+    if(await saveProject())result.textContent="Approved and saved";
     await refreshReview();
   }catch(e){fail(e);}finally{document.body.inert=false;}
 };

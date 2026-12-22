@@ -35,19 +35,57 @@ function renderStage(p,c,row,page){
     action("Confirm output timing",()=>{delete p.mapping;result.textContent="Output positions retained. Validate again.";}));
   function caption(item,i,card) {
     const r=row(card?"Card "+(i+1):item.segment+" · "+item.precision);
+    if(card)r.id="label-"+i;
     const patch=()=>card?item:(p.overrides[item.key]??={});
     const get=k=>card?item[k]:(p.overrides[item.key]?.[k]??item[k]);
     function edit(k,value,choices) {
       return editor(r,title(k),item,k,get(k)??value,choices,v=>patch()[k]=v);
     }
     const text=edit("text","");
-    for(const k of ["start","end"]) edit(k,0);
+    if(card){
+      const picker=el("details");
+      picker.append(el("summary","Insert emoji"));
+      for(const emoji of ["😂","😭","💀","🤯","🔥","😳","🥶","👀","🤡","🗿","💯","🚨","🤣","❤️","😱","👏","😅","🤦","🤷","😍"])
+        picker.append(action(emoji,()=>{
+          text.setRangeText(emoji,text.selectionStart,text.selectionEnd,"end");
+          text.focus();item.text=text.value;invalidate();
+        }));
+      r.append(picker);
+      edit("emoji_scale",100);
+      const timing=editor(r,"Duration",item,"timing",item.timing||"legacy",["entire","segment","custom","event","legacy"],v=>{
+        item.timing=v;
+        delete item.origin;
+        if(v==="segment")item.segment||=p.segments[0]?.id;
+        else delete item.segment;
+        if(v==="event"){item.anchor||="segment/"+p.segments[0]?.id;item.length??=1;item.offset??=0;}
+        invalidate();renderTracks();
+      });
+      ["Entire Video","Selected segment","Custom duration","Event","Original timing"].forEach((label,i)=>timing.options[i].textContent=label);
+      if(item.timing==="event"){
+        const keys=Object.keys(p.anchors||{}).filter(k=>!k.startsWith("card/"));
+        const anchor=edit("anchor","",["",...keys]);
+        keys.forEach((key,i)=>anchor.options[i+1].textContent=p.anchors[key].label+" · "+p.anchors[key].start.toFixed(2));
+        edit("offset",0);edit("length",1);
+      }
+    }
+    if(!card||!item.timing||["custom","legacy"].includes(item.timing))
+      for(const k of ["start","end"]){
+        const field=edit(k,0);
+        if(card)r.append(action("Mark "+k,()=>{
+          const video=$("#screen");
+          if(!video.src)return fail(Error("Preview the arranged story and pause at the desired time."));
+          item[k]=field.value=video.currentTime;invalidate();
+        }));
+      }
     if(card){
       edit("purpose","context",s.purposes.split(",").map(v=>v.trim()));
+      if(!item.timing||["legacy","segment"].includes(item.timing)){
       const attach=editor(r,"Attach",item,"segment",item.segment||"",["",...p.segments.map(x=>x.id)],v=>{
         item.segment=v; delete item.origin;
       });
-      attach.options[0].textContent="Output";
+      attach.options[0].textContent="Choose segment";
+      }
+      r.append(action("Preview label",()=>runStory("movie")));
     }
     edit("disabled",false);
     edit("locked",false);
@@ -82,7 +120,7 @@ function renderStage(p,c,row,page){
   editor(cards,"Mode",s,"editorial",s.editorial,info.controls.Commentary.editorial[2]);
   cards.append(action("Add card",()=>{
     if(s.editorial==="off") s.editorial="manual";
-    p.editorial.push({start:0,end:Math.min(2,p.duration),text:"",purpose:s.purposes.split(",")[0].trim()});
+    p.editorial.push({timing:"custom",start:0,end:Math.min(2,p.duration),text:"",purpose:s.purposes.split(",")[0].trim()});
     renderTracks();
   }));
   p.editorial.forEach((item,i)=>caption(item,i,true));

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import warnings
 from collections import Counter
+from datetime import datetime
 from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
@@ -20,6 +21,7 @@ try:
     import main
     import editing
     import learning
+    import projects
     import style_editor
     import styles
 except ImportError as error:
@@ -692,10 +694,22 @@ def upload_command(target, source, destination):
 
 
 def retrieve():
-    choice = menu("Retrieve a generated clip", ["Browse output folder", "Choose from SQLite history"])
+    choice = menu("Retrieve a generated clip", ["Recent completed renders", "Browse saved projects",
+                                               "Choose from SQLite history", "Browse output folder"])
     if not choice:
         return
-    if choice == 2:
+    if choice in (1, 2):
+        folders = sorted(projects.ROOT.glob("*/renders"), key=lambda p: p.parent.name.casefold())
+        if choice == 2:
+            editing.require(folders, "No project renders yet. Use Final Render in Composition Studio.")
+            selected = menu("Choose a project", [p.parent.name for p in folders])
+            if not selected:
+                return
+            folders = [folders[selected-1]]
+        else:
+            folders.append(ROOT/"output")
+        videos = (video for folder in folders for video in folder.rglob("video.mp4"))
+    elif choice == 3:
         history_path = history(existing=True)
         if not history_path:
             return
@@ -706,17 +720,25 @@ def retrieve():
         if not folder:
             return
         editing.require(folder.is_dir(), "Choose an existing output directory")
-        videos = sorted(folder.rglob("video.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        videos = folder.rglob("video.mp4")
     clips = []
     for video in videos:
-        config = video.with_name("editing_config.json")
-        if not video.is_file() or not config.is_file():
+        try:
+            cfg = json.loads(video.with_name("editing_config.json").read_text())
+            if not isinstance(cfg, dict) or cfg.get("variant_id") != video.parent.name or not video.is_file():
+                continue
+            stat = video.stat()
+            name = f"{cfg['source_id']} · {cfg['preset']}"
+            if video.is_relative_to(projects.ROOT):
+                name = video.relative_to(projects.ROOT).parts[0]
+            when = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            platform = PLATFORMS.get(cfg["platform"], cfg["platform"])
+            clips.append((video, f"{name} · {platform} · {stat.st_size/1048576:.1f} MB · {when}", stat.st_mtime))
+        except (OSError, ValueError, KeyError, TypeError):
             continue
-        cfg = json.loads(config.read_text())
-        if cfg.get("variant_id") == video.parent.name:
-            clips.append((video, f"{cfg['source_id']} · {cfg['platform']} · {cfg['preset']} · {video.parent.name}"))
+    clips.sort(key=lambda item: item[2], reverse=True)
     editing.require(clips, "No completed videos found. Check the output directory or history.")
-    i = menu("Copy to Mac Downloads", [label for _, label in clips])
+    i = menu("Copy to Mac Downloads", [label for _, label, _ in clips])
     if not i:
         return
     video = clips[i-1][0]
@@ -1036,8 +1058,8 @@ def ai_settings():
                 print("Connection verified")
                 continue
             elif choice == 5:
-                choices = [["story","composition","advisor"],["story"],["composition"],["advisor"]]
-                i = menu("Allow requests in",["All workspaces","Story only","Composition only","Advisor only"])
+                choices = [["story","composition","visual","advisor"],["story"],["composition"],["advisor"],["visual"]]
+                i = menu("Allow requests in",["All workspaces","Story only","Composition only","Advisor only","Visual only"])
                 if not i:
                     continue
                 data["scopes"]=choices[i-1]

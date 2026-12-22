@@ -87,22 +87,23 @@ function selectFormat(r,kind,value,archived=false){
 }
 async function applyVersions(next,loaded){
   const old=currentPlan(),previousRefs=refs,previousDraft=draft;
-  if(stage==="story" && old && !loaded && refs.story!==next.story){
+  const changes=Object.entries(next).filter(([k,id])=>k!=="combined"&&refs[k]!==id).map(([,id])=>library[id]?.settings);
+  if(timeline && old && !loaded && refs.story!==next.story){
     if(!confirm("Apply format settings to the existing cuts? Generate separately to replace them."))return;
     loaded=structuredClone(old);
-    Object.assign(loaded.settings,...Object.values(next).map(id=>library[id]?.settings));
+    Object.assign(loaded.settings,...changes);
     loaded.resolved=false;
   }
   const base=refs.story===next.story?old:null;
   refs=next;
-  const settings=Object.assign({},draft,...Object.values(refs).map(id=>library[id]?.settings));
+  const settings=Object.assign({},draft,...changes);
   replaceDraft(settings);
   $("#chosen").textContent=Object.values(refs).map(id=>label(library[id])).join(" · ");
   workspace.close();
   if(!timeline) return;
   if(loaded||base&&!currentPlan()){
     const plan=structuredClone(loaded||base);
-    if(!loaded) Object.assign(plan.settings,...Object.values(refs).map(id=>library[id]?.settings));
+    if(!loaded) Object.assign(plan.settings,...changes);
     if(!loaded||loaded===old)plan.resolved=false;
     if(!await runStory("story",undefined,plan)){
       refs=previousRefs;draft=previousDraft;
@@ -122,6 +123,13 @@ async function openWorkspace(mode){
   });
 }
 function formatPanel(){
+  if(stage==="visual"){
+    content.append(el("h3","Core Presets · select, then save a new version without a parent"));
+    const presets=section();
+    for(const v of starters)control(presets,v.name,()=>{choose(v);workspace.close();});
+  }
+  content.append(el("h3","My Formats"));
+  if(!Object.keys(library).length)content.append(el("p","No custom formats yet. Name your first format below and save a version."));
   const r=section(),selectors={};
   for(const k of kinds) selectors[k]=selectFormat(r,k,refs[k]);
   const components=()=>Object.fromEntries(kinds.slice(0,3).map(k=>[k,selectors[k].value]).filter(x=>x[1]));
@@ -194,10 +202,19 @@ function formatPanel(){
     file.onchange=()=>safe(async()=>{await api("restore",JSON.parse(await file.files[0].text()));await openWorkspace("formats");});
     file.click();
   });
-  content.append(el("h3","Approved examples and saved clips"));
+  content.append(el("h3","My Examples"));
+  const exampleFilter=el("select");
+  exampleFilter.add(new Option("All examples",""));
+  for(const item of Object.values(library))if(item.kind!=="combined")
+    exampleFilter.add(new Option(title(item.kind)+" · "+label(item),item.id));
+  content.append(exampleFilter);
+  const exampleRows=[];
+  exampleFilter.onchange=()=>exampleRows.forEach(([id,row])=>row.hidden=!!exampleFilter.value&&id!==exampleFilter.value);
   for(const e of examples){
     const row=section(label(library[e.format])+" · "+e.plan.video+" · "+(e.plan.rank||e.plan.candidate)+(e.plan.approved_story?" · Approved story":"")+(e.active?" · Example":" · Guidance off"));
-    row.append(inspect("Inspect",e));
+    exampleRows.push([e.format,row]);
+    row.append(el("small",e.state||"draft"),inspect("Inspect",e));
+    if(e.kind===stage&&refs[stage]===e.format)control(row,"Replace from current draft",()=>example(e));
     if(!timeline && e.plan.approved_story) control(row,"Preview story with current look",async()=>{
       const plan=structuredClone(e.plan);
       for(const k of info.fields.visual) plan.settings[k]=draft[k];
@@ -209,7 +226,7 @@ function formatPanel(){
         return applyVersions(Object.fromEntries(Object.entries(e.plan.formats).map(([k,x])=>[k,x.id])),e.plan);
     });
     const dest=selectFormat(row,e.kind,e.format);
-    for(const active of [true,false])control(row,active?"Approve / reclassify":"Exclude",async()=>{
+    for(const active of [true,false])control(row,active?"Approve / reclassify":"Archive",async()=>{
       await api("classify",{id:e.id,format:dest.value,active});await openWorkspace("formats");
     });
   }

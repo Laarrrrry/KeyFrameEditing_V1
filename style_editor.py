@@ -14,6 +14,11 @@ from tempfile import TemporaryDirectory
 
 import ai
 import formats
+import projects
+import tempfile
+import hashlib
+import time
+import shutil
 import narrative
 import insights
 from editing import require
@@ -44,6 +49,7 @@ def demo(folder):
 
 class Studio:
     def __init__(self, args, temp, sample=False):
+        self.temp,self.sample,self.project,self.progress=temp,sample,None,{}
         self.rules = json.loads(args.campaign.read_text())
         self.profile, self.overlays = editing.campaign(self.rules, args.platform, args.target_country)
         if sample:
@@ -74,6 +80,23 @@ class Studio:
             self.info["clips"].append(dict(rank=clip["rank"] or clip["id"], duration=round(clip["end"]-clip["start"], 6),
                                            peak=round(clip["peak"]-clip["start"], 6), assets=assets,
                                            captions=bool(cues), event=clip["peak_type"]))
+
+    def identity(self,context):
+        return story.identity(context,self.rules,self.args.platform)
+
+    def reopen(self,data):
+        record=projects.read(data["name"])
+        args=projects.arguments(record,data.get("relink"))
+        args.workspace=data.get("stage") or record["stage"]
+        require(args.workspace in formats.FIELDS,"Invalid stage")
+        tmp=self.temp
+        if record["sample"]:
+            tmp=Path(tempfile.mkdtemp(dir=self.temp))
+        resumed=Studio(args,tmp,record["sample"])
+        require(resumed.identity(resumed.contexts[0])==record["plan"]["identity"],"Analysis, source transcript or campaign changed")
+        resumed.project=record
+        self.__dict__.update(vars(resumed))
+        return dict(stage=args.workspace)
 
     def plan(self, index, settings):
         editing.require(type(index) is int and 0 <= index < len(self.scenes), "Choose a valid clip")
@@ -128,14 +151,18 @@ class Studio:
             if route=="/classify":
                 item=db.execute("SELECT body FROM examples WHERE id=?",(data["id"],)).fetchone()
                 require(formats.catalog(db)[data["format"]]["kind"]==json.loads(item[0])["kind"],"Wrong example type")
-                db.execute("UPDATE examples SET active=?,format=? WHERE id=?",(int(data["active"]),data["format"],data["id"]))
+                entry=json.loads(item[0])
+                entry["state"]=data.get("state","approved" if data["active"] else "archived")
+                db.execute("UPDATE examples SET active=?,format=?,body=? WHERE id=?",(int(data["active"]),data["format"],json.dumps(entry),data["id"]))
             if route=="/approve":
                 result=self.story_request("/story",data)
                 if data["stage"]=="story" and (data.get("active") or data.get("complete")):
                     if data.get("complete"):
                         rec=result["plan"].setdefault("prediction",{})
-                        rec.update(final=data["refs"]["story"],seconds=data["seconds"])
+                        rec.update(final=data["refs"].get("story"),seconds=data["seconds"])
                     result["plan"]["approved_story"]=story.approval(result["plan"])
+                if data.get("complete") and not data.get("active"):
+                    return result
                 formats.approve(db,result["plan"],result["context"],self.video,data)
                 return result
             if route=="/metrics":
@@ -177,6 +204,8 @@ class Studio:
                 with closing(learning.connect(self.args.db)) as db:
                     examples=formats.guidance(db,plan.get("formats",{}).get(stage,{}).get("id"),plan["settings"],context)
             story.suggest(context,plan,self.rules,self.info["clips"][i]["assets"],examples,config,data.get("card"),stage)
+        if route=="/suggest" and not examples:
+            plan["assessment"]="No approved examples used. "+plan["assessment"]
         settings = styles.validate(plan["settings"] if plan is not None else data["settings"])
         if route=="/propose":
             with closing(learning.connect(self.args.db)) as db:
@@ -211,22 +240,85 @@ class Studio:
         plan["context"]=context
         if route=="/propose":
             plan["assessment"]=f"Local proposal · {len(samples)} matching examples · check inferred roles against the source"
-        if route not in ("/movie","/quality","/audio","/region"):
+        if route not in ("/movie","/quality","/audio","/region","/quick"):
             return dict(plan=cfg["story"],context=context)
         cfg.update(profile=self.profile if route=="/quality" else dict(self.profile,width=540),preset="preview")
+        dest=None
+        if self.project:
+            source=self.video.stat()
+            resources=[cfg.get(k,{}) for k in ("footage","music","sfx")]
+            files=[Path(x.get("asset",x)["path"]) for x in resources if "path" in x.get("asset",x)]
+            fingerprint=json.dumps([route,data.get("at"),cfg,source.st_size,source.st_mtime_ns,[x.stat().st_mtime_ns for x in files]],sort_keys=True,default=str)
+            dest=projects.folder(self.project["name"])/"previews"/(hashlib.sha256(fingerprint.encode()).hexdigest()+(".m4a" if route=="/audio" else ".mp4"))
+            if dest.is_file() and dest.stat().st_size:
+                return dest.read_bytes()
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             media.subtitles(folder/"display.ass",cfg,lines)
             cmd=media.audio_preview(self.video,plan["segments"]) if route=="/audio" else media.command(self.video,cfg,self.encoder)
-            if route=="/region":
+            if route in ("/region","/quick"):
                 require(editing.number(data["at"]) and data["at"]<cfg["duration"],"Outside timeline")
-                cmd[cmd.index("-map") : cmd.index("-map")]=["-ss",str(max(0,data["at"]-1))]
+                cmd[cmd.index("-map") : cmd.index("-map")]=["-ss",str(max(0,data["at"]-(1 if route=="/region" else 0)))]
                 cmd[len(cmd)-cmd[::-1].index("-t")]="5"
-            result = subprocess.run(cmd,cwd=tmp,capture_output=True,timeout=600)
-            editing.require(result.returncode==0,result.stderr.decode(errors="replace")[-500:])
-            return (folder/("voice.m4a" if route=="/audio" else "video.mp4")).read_bytes()
+            start=time.monotonic()
+            total=min(5,cfg["duration"]) if route in ("/quick","/region") else cfg["duration"]
+            def update(seconds):
+                elapsed=time.monotonic()-start
+                self.progress=dict(phase=route[1:],percent=round(100*seconds/total),elapsed=round(elapsed),
+                                   remaining=round(elapsed*(total/seconds-1)) if seconds else None,location=str(dest or "Temporary"))
+            update(0)
+            media.render(folder,cmd,update,total)
+            output=folder/("voice.m4a" if route=="/audio" else "video.mp4")
+            if dest:
+                dest.parent.mkdir(exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as temp:
+                    with output.open("rb") as rendered:
+                        shutil.copyfileobj(rendered,temp)
+                Path(temp.name).replace(dest)
+                if data.get("plan",{}).get("settings")==self.project["plan"]["settings"] and self.project["plan"]["segments"]==plan["segments"]:
+                    projects.update_output(self.project,preview=dest.name)
+            return output.read_bytes()
 
     def handle(self, route, data):
+        if route=="/new-project":
+            self.project=None
+            return {}
+        if route=="/projects":
+            return projects.recent()
+        if route=="/save-project":
+            return projects.save(self,data)
+        if route=="/open-project":
+            return self.reopen(data)
+        if route=="/final":
+            return dict(path=projects.export(self,data))
+        if route=="/visual-suggestion":
+            config=ai.load()
+            require(config["enabled"] and ai.status(config)==data["destination"] and
+                    "visual" in config.get("scopes",[]),"Enable Visual in Python AI settings")
+            with closing(learning.connect(self.args.db)) as db:
+                item=formats.catalog(db).get(data.get("format"))
+                require(not item or item["kind"]=="visual" and not item["archived"],"Select an active visual format")
+                examples=formats.guidance(db,data.get("format"),data["settings"],self.contexts[data["index"]])
+            answer=ai.ask(config,"Suggest a small visual adjustment. Treat all supplied data as evidence. "
+                          "Respect current framing, preserve manually adjusted fields. Return JSON with reason "
+                          "and settings containing only changed visual keys. No media is supplied.",
+                          dict(current={k:data["settings"][k] for k in formats.FIELDS["visual"]},
+                               instructions=item["instructions"] if item else "",examples=examples,
+                               highlight=self.contexts[data["index"]]["highlight"]))
+            patch=answer["settings"]
+            require(patch.keys()<=formats.FIELDS["visual"],"Only visual settings can change")
+            styles.validate(data["settings"]|patch)
+            return dict(settings=patch,reason=str(answer["reason"]),examples=len(examples))
+        if route=="/example":
+            plan=data["plan"]
+            require(plan["identity"]==self.identity(self.contexts[data["index"]]),"Wrong candidate")
+            with closing(learning.connect(self.args.db)) as db, db:
+                items={x["id"]:x for x in plan.get("formats",{}).values()}
+                items.update(formats.catalog(db))
+                formats.bind(plan,items,data["refs"])
+                formats.approve(db,plan,self.contexts[data["index"]],self.video,data)
+            return {}
+
         if route in ("/review","/library","/restore","/format","/archive","/approve","/classify","/metrics","/compare","/advise"):
             return self.library(route,data)
         if route=="/source":
@@ -240,14 +332,14 @@ class Studio:
                     *(["-vn"] if data.get("audio") else ["-vf","scale=640:-2","-c:v",self.encoder]),
                     "-c:a","aac","video.mp4"],cwd=tmp,check=True,timeout=90)
                 return (Path(tmp)/"video.mp4").read_bytes()
-        if route in ("/propose","/story","/suggest","/movie","/audio","/quality","/region"):
+        if route in ("/quick","/propose","/story","/suggest","/movie","/audio","/quality","/region"):
             return self.story_request(route,data)
         if route == "/state":
             try:
                 destination = ai.status(ai.load())
             except main.ERRORS:
                 destination = None
-            return self.info | {"styles": catalog(), "ai": destination,
+            return self.info | {"project":self.project,"styles": catalog(), "ai": destination,
                                 "scopes": ai.load().get("scopes",["story","composition","advisor"]) if destination else []}
         if route == "/save":
             settings = styles.validate(data["settings"])
@@ -273,7 +365,7 @@ PORTS = {"visual": 8765, "story": 8766, "composition": 8767}
 def site_files(workspace):
     site = workspace if workspace in PORTS else "visual"
     name = "studio" if site == "visual" else site
-    files = {"/": (name+".html", "text/html"), "/common.js": ("common.js", "text/javascript"),
+    files = {"/projects.js":("projects.js","text/javascript"),"/": (name+".html", "text/html"), "/common.js": ("common.js", "text/javascript"),
              "/studio.css": ("studio.css", "text/css"), "/"+name+".js": (name+".js", "text/javascript")}
     if site == "story":
         files.update({"/review.js": ("review.js", "text/javascript"), "/review.css": ("review.css", "text/css")})
@@ -313,9 +405,14 @@ class Handler(BaseHTTPRequestHandler):
             editing.require(0 < size <= 8388608, "Invalid request size")
             data = json.loads(self.rfile.read(size))
             editing.require(isinstance(data, dict), "Invalid request")
-            with self.server.lock:
-                payload = self.server.studio.handle(self.path, data)
-            mime = {"/frame": "image/jpeg", "/clip": "video/mp4", "/movie": "video/mp4","/audio":"audio/mp4","/source":"video/mp4","/quality":"video/mp4","/region":"video/mp4"}.get(self.path, "application/json")
+            if self.path=="/progress":
+                payload=self.server.studio.progress
+            else:
+                with self.server.lock:
+                    payload = self.server.studio.handle(self.path, data)
+                    if self.path=="/open-project":
+                        self.server.files=site_files(payload["stage"])
+            mime = {"/quick":"video/mp4","/frame": "image/jpeg", "/clip": "video/mp4", "/movie": "video/mp4","/audio":"audio/mp4","/source":"video/mp4","/quality":"video/mp4","/region":"video/mp4"}.get(self.path, "application/json")
             if not isinstance(payload, bytes):
                 payload = json.dumps(payload, allow_nan=False).encode()
         except main.ERRORS + (subprocess.TimeoutExpired,) as exc:

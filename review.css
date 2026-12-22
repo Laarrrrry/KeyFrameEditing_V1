@@ -31,3 +31,5 @@
 #timeline #roles button {color:white;border-bottom:3px solid var(--role)}
 #chosen {position:sticky;top:0;background:var(--panel);padding:6px 0;z-index:1}
 @media(max-width:950px){#sourceDesk {display:block}#transcript {height:180px}#timeline aside {max-height:none}}
+#labelTrack button {min-width:16px;overflow:hidden;color:var(--mint);min-height:23px;padding:2px 4px;margin:3px 0}
+#timeline details button {display:inline-flex;font-family:"Noto Color Emoji",sans-serif}

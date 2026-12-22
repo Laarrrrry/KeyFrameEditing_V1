@@ -295,7 +295,7 @@ class Editor(unittest.TestCase):
         (folder/"video.mp4").touch()
         main.save(folder/"editing_config.json", dict(variant_id="variant", source_id="clip",
                                                      platform="tiktok", preset="color"))
-        with patch("builtins.input", side_effect=["1", str(self.root), "1", "editor@laptop", "2222"]), \
+        with patch("builtins.input", side_effect=["4", str(self.root), "1", "editor@laptop", "2222"]), \
                 patch("sys.stdout", new_callable=io.StringIO) as log:
             builder.retrieve()
         command = log.getvalue().splitlines()[-1]
@@ -303,6 +303,20 @@ class Editor(unittest.TestCase):
         self.assertIn("clip-variant.mp4", command)
         self.assertIn(f"editor@laptop:{folder}/video.mp4", shlex.split(command))
         subprocess.run(["sh", "-n", "-c", command], check=True)
+
+    def test_project_retrieval(self):
+        folder = self.root/"projects"/"My story"/"renders"/"batch"/"variant"
+        folder.mkdir(parents=True)
+        (folder/"video.mp4").write_bytes(b"test")
+        main.save(folder/"editing_config.json", dict(variant_id="variant", source_id="clip",
+                                                     platform="youtube_shorts", preset="fit"))
+        for answers in (["1","1"], ["2","1","1"]):
+            with patch.object(builder.projects,"ROOT",self.root/"projects"), patch.object(builder,"ROOT",self.root), \
+                    patch("builtins.input",side_effect=answers), patch.object(builder,"ssh_target",return_value=("scp","mac")), \
+                    patch("sys.stdout",new_callable=io.StringIO) as log:
+                builder.retrieve()
+            self.assertIn("My story · YouTube Shorts",log.getvalue())
+            self.assertIn(str(folder/"video.mp4"),log.getvalue())
 
     def test_upload_label_remove(self):
         folder = self.root/"Sound effects"

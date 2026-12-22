@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/timeline.css">
   <script src="/common.js" defer></script>
+  <script src="/projects.js" defer></script>
   <link rel="stylesheet" href="/review.css">
   <script src="/review.js" defer></script>
   <script src="/story.js" defer></script>
@@ -43,7 +44,7 @@
     <div id="lanes"></div>
     <div class="actions"><button id="markA" class="secondary">Mark start</button><button id="markB" class="secondary">Mark end</button><span id="marks"></span></div>
     <div class="actions" id="roles">Assign range</div>
-    <h2 id="total">Final story</h2><div id="order"></div>
+    <h2 id="total">Final story</h2><div id="order"></div><div id="labelTrack"></div>
     <div id="selection" class="actions"></div>
     <div class="actions"><button id="rebuild">Rebuild from settings</button><button id="suggest" hidden>Suggest</button><button id="check" class="secondary">Validate</button></div>
     <nav id="pages" aria-label="Editing tools"></nav>
@@ -62,9 +63,9 @@
     <video controls playsinline id="screen" hidden></video>
     <div class="actions"><button class="primary" id="movie">Preview all</button><button id="quality">Full quality</button><button id="audio">Audio</button></div>
     <p role="status" id="result">Loading clip…</p>
-    <label><input type="checkbox" id="example" checked> Use as an approved example</label>
+    <label><input type="checkbox" id="example"> Use as an approved example</label>
     <input id="reason" placeholder="Optional creative notes" aria-label="Creative notes">
-    <button id="complete" class="primary">Approve Story &amp; Continue</button>
+    <button id="complete" class="primary">Approve Story</button>
     <div id="handoff"></div>
     <details><summary>Review metrics</summary><div id="metrics"></div></details>
     <div id="evidence"></div>
