@@ -94,6 +94,7 @@ def video_encoder():
 def plan_batch(args, db, folder, analysis):
     editing.require(args.command=="edit" and args.style!="auto","Automatic training retired. Choose a specific format")
     rules = json.loads(args.campaign.read_text())
+    args.target_country = editing.target_country(rules, args.target_country)
     profile, overlays = editing.campaign(rules, args.platform, args.target_country)
     video, stream, report, clips, transcript, timed = editing.inputs(folder, analysis, args.ranks, args.analysis_json)
     saved = json.loads(args.plan.read_text()) if getattr(args,"plan",None) else None
@@ -268,8 +269,8 @@ def argument_parser():
         cmd.add_argument("--ranks", nargs="+", type=editing.selector, default=[1])
         cmd.add_argument("--campaign", required=True, type=path_arg)
         cmd.add_argument("--platform", choices=editing.PROFILES, required=True)
-        cmd.add_argument("--target-country", type=str.upper, default="ANY",
-                         help="Eligible country code or ANY for no preference (default). Payout rules still apply.")
+        cmd.add_argument("--target-country", type=str.upper,
+                         help="Comma-separated eligible codes or ANY. Defaults to campaign targets. Payout rules still apply.")
         cmd.add_argument("--account")
         assets = cmd.add_mutually_exclusive_group()
         assets.add_argument("--assets", type=path_arg, help="Override sibling KeyFrameEditing-private/assets")

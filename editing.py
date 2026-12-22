@@ -19,7 +19,7 @@ PROFILES = {
     "instagram_reels": dict(min_seconds=3, caption_margin=510),
     "tiktok": dict(min_seconds=0, caption_margin=550),
 }
-LISTS = {"allowed_platforms", "eligible_countries", "required_mentions", "required_text",
+LISTS = {"allowed_platforms", "eligible_countries", "target_countries", "required_mentions", "required_text",
          "required_hashtags", "required_spoken_phrases", "prohibited_words", "prohibited_topics",
          "prohibited_edits", "manual_review", "submission_requirements", "allowed_asset_ids"}
 FLAGS = {"allow_music", "allow_sound_effects", "required_watermark", "protect_creator_reputation",
@@ -39,6 +39,19 @@ def number(x):
     return type(x) in (float, int) and math.isfinite(x) and x >= 0
 
 
+def target_country(rules, override=None):
+    if override is None:
+        targets = rules.get("target_countries", [])
+        require(isinstance(targets, list) and all(isinstance(c, str) for c in targets),
+                "Expected a list of target countries")
+    elif override == "ANY":
+        return "ANY"
+    else:
+        targets = [c.strip().upper() for c in override.split(",")]
+    require(set(targets) <= set(rules["eligible_countries"]), "Ineligible target")
+    return ",".join(sorted(set(targets))) or "ANY"
+
+
 def campaign(rules, platform, country):
     require(isinstance(rules, dict), "Expected a campaign JSON object")
     unknown = rules.keys() - LISTS - FLAGS - NUMBERS - {"campaign_id", "watermark"}
@@ -52,7 +65,8 @@ def campaign(rules, platform, country):
     require(isinstance(rules["campaign_id"], str) and rules["campaign_id"].strip(), "Missing campaign ID")
     require(platform in rules["allowed_platforms"] and platform in PROFILES, "Platform not allowed")
     require(rules["eligible_countries"], "Specify eligible countries for payout calculations")
-    require(country == "ANY" or country in rules["eligible_countries"], "Ineligible target")
+    target_country(rules)
+    target_country(rules, country)
     require(all(re.fullmatch("[A-Z]{2}", c) for c in rules["eligible_countries"]), "Use two-letter countries")
     require(rules.get("minimum_eligible_audience_percentage", 0) <= 100, "Invalid audience threshold")
     require(set(rules.get("prohibited_edits", [])) <= EDITS, "Unknown prohibited edit")

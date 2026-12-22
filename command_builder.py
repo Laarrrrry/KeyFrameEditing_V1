@@ -83,21 +83,51 @@ def campaigns():
             *sorted((LOCAL/"campaigns").glob("*.json"))]
 
 
-def campaign_copy(path):
-    data = json.loads(path.read_text())
+def campaign_copy(path, *, in_place=False):
+    original = path.read_bytes()
+    data = json.loads(original)
+    title = f"Edit campaign · {path.name}" if in_place else "Campaign copy"
     keys = ["minimum_duration_seconds", "maximum_duration_seconds", "width", "required_captions",
             "allow_music", "allow_sound_effects", "prohibited_edits"]
     print("Keep the campaign's actual terms. Changed rules use separate learning history.")
     while True:
-        i = menu("Campaign copy", [*(f"{k} · {data.get(k, 'default')}" for k in keys), "Save new copy"])
+        i = menu(title, [*(f"{k} · {data.get(k, 'default')}" for k in keys),
+                                   f"Target countries · {editing.target_country(data)}",
+                                   "Save changes" if in_place else "Save new copy"])
         if not i:
             return
         try:
+            if i == len(keys) + 1:
+                eligible = ", ".join(data["eligible_countries"])
+                answer = ask(f"Target countries (comma-separated from {eligible}, or ANY)",
+                             editing.target_country(data))
+                if answer is None:
+                    continue
+                targets = editing.target_country(data, answer.upper())
+                if targets == "ANY":
+                    data.pop("target_countries", None)
+                else:
+                    data["target_countries"] = targets.split(",")
+                continue
             if i > len(keys):
                 platforms = [p for p in data["allowed_platforms"] if p in PLATFORMS]
                 editing.require(platforms, "No supported platform")
                 for platform in platforms:
                     editing.campaign(data, platform, "ANY")
+                if in_place:
+                    temp = path.with_name(f".{uuid4().hex}.tmp")
+                    try:
+                        with temp.open("x") as stream:
+                            temp.chmod(path.stat().st_mode & 0o777)
+                            json.dump(data, stream, indent=2, allow_nan=False)
+                            stream.write("\n")
+                        editing.require(path.read_bytes() == original,
+                                        "Campaign changed on disk. Reopen it before editing.")
+                        temp.replace(path)
+                    finally:
+                        temp.unlink(missing_ok=True)
+                    print(f"Saved changes to {path}")
+                    return path
                 name = ask("New campaign filename without extension")
                 if not name:
                     continue
@@ -256,7 +286,7 @@ def select(job, key, previous=None):
     elif key in ("platform", "target_country"):
         data = rules(job)
         choices = ([p for p in data["allowed_platforms"] if p in PLATFORMS] if key == "platform"
-                   else ["ANY", *data["eligible_countries"]])
+                   else list(dict.fromkeys([editing.target_country(data), "ANY", *data["eligible_countries"]])))
         i = menu(key.replace("_", " ").title(), [PLATFORMS.get(p, p) for p in choices],
                  choices.index(current)+1 if current in choices else 1)
         value = choices[i-1] if i else None
@@ -316,6 +346,8 @@ def select(job, key, previous=None):
             return True
     if value is None:
         return False
+    if key == "campaign":
+        job["target_country"] = editing.target_country(json.loads(value.read_text()))
     job[key] = value
     return True
 
@@ -404,6 +436,7 @@ def review(job):
         count = len(job["ranks"])
         look = f"style {job['style']}" if job.get("style") else (
             f"split {job.get('split') or 'off'}")
+        print("Target countries", job.get("target_country") or editing.target_country(rules(job)))
         print(f"Ranks {job['ranks']} · {count} exports · {look}")
         print(shlex.join(command(args)))
         i = menu("Review", ["Execute", "Modify settings", "Save preset", "Print command only",
@@ -961,11 +994,37 @@ def manage_assets():
             error_message(error)
 
 
+def manage_campaign(delete=False):
+    example = ROOT/"examples/campaign.json"
+    paths = sorted({p for p in campaigns() if p.is_file() and not p.is_symlink()
+                    and p.resolve() != example.resolve()})
+    if not paths:
+        print("No saved campaigns. Use Customize a campaign copy to create one.")
+        return
+    choice = menu("Delete campaign" if delete else "Edit campaign", paths)
+    if not choice:
+        return
+    path = paths[choice-1]
+    if not delete:
+        return campaign_copy(path, in_place=True)
+    print(f"Presets and projects that use {path} will lose access to this campaign.")
+    if menu(f"Delete {path.name}?", ["Move to trash"], back="Cancel") != 1:
+        return
+    trash = path.parent/".trash"
+    trash.mkdir(mode=0o700, exist_ok=True)
+    dest = trash/f"{uuid4().hex}-{path.name}"
+    path.rename(dest)
+    print(f"Moved campaign to {dest}")
+
+
 def presets(last=False):
     if not last:
         i = menu("Campaigns and presets", ["Inspect campaign", "Load saved edit settings",
-                                          "Customize a campaign copy"])
+                                          "Customize a campaign copy", "Edit campaign", "Delete campaign"])
         if not i:
+            return
+        if i in (4, 5):
+            manage_campaign(delete=i == 5)
             return
         if i in (1, 3):
             path = pick_path("Campaign JSON", campaigns())

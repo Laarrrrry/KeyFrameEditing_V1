@@ -51,6 +51,7 @@ class Studio:
     def __init__(self, args, temp, sample=False):
         self.temp,self.sample,self.project,self.progress=temp,sample,None,{}
         self.rules = json.loads(args.campaign.read_text())
+        args.target_country = editing.target_country(self.rules, args.target_country)
         self.profile, self.overlays = editing.campaign(self.rules, args.platform, args.target_country)
         if sample:
             self.video, report, clips, timed = demo(temp)

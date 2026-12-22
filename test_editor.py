@@ -246,11 +246,53 @@ class Editor(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Asset directory"):
             editing.assets(self.root/"missing", RULES, "tiktok")
 
+    def test_manage_campaigns(self):
+        path = self.root/"saved.json"
+        main.save(path, RULES)
+        original = path.read_bytes()
+
+        def run(*steps):
+            with patch.object(builder, "campaigns", return_value=[ROOT/"examples/campaign.json", path]), \
+                    patch("builtins.input", side_effect=steps), patch("sys.stdout", new_callable=io.StringIO):
+                builder.presets()
+
+        run("4", "1", "8", "US", "0")
+        self.assertEqual(path.read_bytes(), original)
+        run("4", "1", "8", "US", "9")
+        self.assertEqual(json.loads(path.read_text()), dict(RULES, target_countries=["US"]))
+        saved = path.read_bytes()
+        run("5", "1", "0")
+        self.assertEqual(path.read_bytes(), saved)
+        run("5", "1", "1")
+        self.assertFalse(path.exists())
+        backup, = (self.root/".trash").glob("*-saved.json")
+        self.assertEqual(backup.read_bytes(), saved)
+        run("4")
+
+    def test_campaign_targets(self):
+        path = self.root/"original.json"
+        main.save(path, dict(RULES, eligible_countries=["US", "CA", "GB"]))
+        job = dict(campaign=path, target_country="GB")
+        with patch.object(builder, "LOCAL", self.root), patch("builtins.input",
+                side_effect=["8", "FR", "8", "us, ca, US", "9", "north"]), \
+                patch("sys.stdout", new_callable=io.StringIO) as log:
+            self.assertTrue(builder.select(job, "save campaign copy"))
+            self.assertIn("[8] Target countries · ANY", log.getvalue())
+            self.assertIn("Ineligible target", log.getvalue())
+            self.assertIn("[8] Target countries · CA,US", log.getvalue())
+        data = builder.rules(job)
+        self.assertEqual(data["target_countries"], ["CA", "US"])
+        self.assertEqual(data["eligible_countries"], ["US", "CA", "GB"])
+        self.assertEqual(job["target_country"], "CA,US")
+        editing.campaign(data, data["allowed_platforms"][0], job["target_country"])
+        self.assertEqual(editing.target_country(data, "ANY"), "ANY")
+        self.assertEqual(editing.target_country(data, "GB"), "GB")
+
     def test_campaign_copy_and_cancel(self):
         path = self.root/"original.json"
         main.save(path, RULES)
         job = dict(campaign=path)
-        steps = ["1", "70", "8", "1", "5", "4", "1", "8", "short clips"]
+        steps = ["1", "70", "9", "1", "5", "4", "1", "9", "short clips"]
         with patch.object(builder, "LOCAL", self.root), patch("builtins.input", side_effect=steps), \
                 patch("sys.stdout", new_callable=io.StringIO) as log:
             self.assertTrue(builder.select(job, "save campaign copy"))
