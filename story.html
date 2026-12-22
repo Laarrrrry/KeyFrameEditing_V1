@@ -32,13 +32,18 @@
         <video controls playsinline id="original"></video>
         <input type="range" id="scrub" step=".01" aria-label="Full source position">
         <div class="actions" id="transport">
+          <button id="toggleTranscript" aria-controls="transcriptPanel" aria-expanded="true">Hide transcript</button>
           <button id="listen">Audio only</button>
           <button id="prev">− 1 frame</button><button id="next">+ 1 frame</button>
           <select id="speed" aria-label="Playback speed"><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select>
         </div>
         <div id="events" class="actions"></div>
       </div>
-      <div><h2>Transcript · Shift-click a range</h2><div id="transcript"></div></div>
+      <div id="transcriptPanel"><div class="actions"><h2>Transcript</h2>
+        <select id="transcriptClock" aria-label="Transcript timeline">
+          <option value="source">Original source</option><option value="story">Final story</option>
+        </select></div>
+        <small id="transcriptHint">Shift-click a range</small><div id="transcript"></div></div>
     </div>
     <div class="actions"><h2>Source timeline</h2><button id="all">Entire source</button><button id="window">Context</button><button id="zoom">Zoom at playhead</button></div>
     <div id="lanes"></div>
@@ -60,6 +65,7 @@
     <p id="chosen"></p>
     <button id="generate" class="secondary">Generate from selected format</button>
     <h2>Arranged story preview</h2>
+    <button id="storyCaptions" disabled>Video captions</button>
     <video controls playsinline id="screen" hidden></video>
     <div class="actions"><button class="primary" id="movie">Preview all</button><button id="quality">Full quality</button><button id="audio">Audio</button></div>
     <p role="status" id="result">Loading clip…</p>

@@ -1,3 +1,28 @@
+// Keep the editable dialogue on the same occurrence as its audio between validations.
+function reorderStory(plan){
+  let frames=0;
+  const shifts=new Map();
+  for(const cut of plan.segments){
+    const start=frames/30;
+    shifts.set(cut.id,start-(cut.output_start??start));
+    frames+=cut.frames??Math.round((cut.end-cut.start)*30);
+    cut.output_start=start;
+    cut.output_end=frames/30;
+  }
+  for(const line of plan.dialogue){
+    const shift=shifts.get(line.segment);
+    if(!shift)continue;
+    const patch=plan.overrides[line.key];
+    for(const key of ["start","end"]){
+      line[key]+=shift;
+      if(patch?.[key]!=null)patch[key]+=shift;
+    }
+    for(const word of line.words||[]){word[1]+=shift;word[2]+=shift;}
+  }
+  plan.dialogue.sort((a,b)=>a.start-b.start);
+  $("#transcriptClock").value="story";
+  changed();
+}
 function renderStage(p,c,row,page){
   const s=p.settings;
   let tracks=page("Sequence");
@@ -24,14 +49,14 @@ function renderStage(p,c,row,page){
       r.append(action("Remove marker",()=>{x.markers=x.markers.filter(m=>m!==mark);renderTracks();}));
     }
     function move(j) {
-      if(j>=0&&j<cuts.length) {cuts.splice(j,0,...cuts.splice(i,1));renderTracks();}
+      if(j>=0&&j<cuts.length) {cuts.splice(j,0,...cuts.splice(i,1));reorderStory(p);}
     }
     r.append(action("↑",()=>move(i-1)),action("↓",()=>move(i+1)),
       action("Duplicate",()=>{cuts.splice(i+1,0,duplicate(x));renderTracks();}),
       action("Remove",()=>{cuts.splice(i,1);renderTracks();}));
   });
   row().append(action("Add segment",()=>{cuts.push(duplicate({role:"context",start:c.window[0],end:c.window[0]+2,transition:"cut"}));renderTracks();}),
-    action("Chronological",()=>{cuts.sort((a,b)=>a.start-b.start);renderTracks();}),
+    action("Chronological",()=>{cuts.sort((a,b)=>a.start-b.start);reorderStory(p);}),
     action("Confirm output timing",()=>{delete p.mapping;result.textContent="Output positions retained. Validate again.";}));
   function caption(item,i,card) {
     const r=row(card?"Card "+(i+1):item.segment+" · "+item.precision);

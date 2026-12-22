@@ -113,7 +113,7 @@ def speech(data,segments,s):
             end = min(seg["output_end"],seg["output_start"]+p["end"]-a)
             if end <= start:
                 continue
-            text = p["text"].strip()
+            text = p["text"].replace("\u00a0", " ").strip()
             raw.append((start,end,text))
             if not s["captions"]:
                 continue

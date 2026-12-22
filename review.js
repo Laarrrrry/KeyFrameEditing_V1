@@ -6,6 +6,88 @@ const review=()=>reviews.get(index);
 let position=0,offset=0,serial=0,a,b,focusId,stopAt,audioOnly=false,view=[0,1],lines=[];
 const stamp=t=>new Date(Math.round(t*1000)).toISOString().slice(11,23);
 const fail=e=>result.textContent=e.message;
+const transcriptClock=$("#transcriptClock");
+let storyLines=[];
+transcriptClock.onchange=showTranscript;
+function showTranscript(){
+  const arranged=transcriptClock.value==="story";
+  const list=arranged?storyLines:lines;
+  $("#transcriptHint").textContent=arranged?"Output seconds · click to inspect":"Shift-click a range";
+  $("#transcript").replaceChildren(...list.map(x=>x.button));
+  if(!list.length)$("#transcript").textContent=arranged?"No timed speech in these cuts.":"No timed transcript available.";
+  highlightTranscript(arranged?($("#screen").hidden?0:$("#screen").currentTime):position);
+}
+function followTranscript(clock){
+  if(transcriptClock.value===clock)return;
+  transcriptClock.value=clock;
+  showTranscript();
+}
+function highlightTranscript(t){
+  if(transcriptPanel.hidden)return;
+  const list=transcriptClock.value==="story"?storyLines:lines;
+  for(const {part,button} of list){
+    const active=t>=part.start&&t<part.end;
+    if(active&&!button.classList.contains("speaking")&&!$("#transcript").matches(":hover"))
+      $("#transcript").scrollTop=button.offsetTop-list[0].button.offsetTop-70;
+    button.classList.toggle("speaking",active);
+  }
+}
+function arrangedTranscript(p){
+  const rows=[];
+  let frames=0;
+  for(const cut of p.segments){
+    const start=frames/30;
+    frames+=Math.round((cut.end-cut.start)*30);
+    for(const {part} of lines){
+      const source=Math.max(part.start,cut.start);
+      const a=start+(source-cut.start), b=Math.min(frames/30,start+(Math.min(part.end,cut.end)-cut.start));
+      if(b<=a)continue;
+      const button=action([a.toFixed(2),cut.role,part.text].join(" · "),()=>{
+        const preview=$("#screen");
+        if(!preview.hidden&&preview.src){preview.pause();preview.currentTime=a;}
+        else {focusId=cut.id;seekSource(source);highlightTranscript(a);}
+      });
+      rows.push({part:{start:a,end:b},button});
+    }
+  }
+  storyLines=rows;
+  if(transcriptClock.value==="story")showTranscript();
+}
+const transcriptPanel=$("#transcriptPanel"), transcriptToggle=$("#toggleTranscript");
+transcriptToggle.onclick=()=>{
+  transcriptPanel.hidden=!transcriptPanel.hidden;
+  $("#sourceDesk").classList.toggle("noTranscript",transcriptPanel.hidden);
+  transcriptToggle.setAttribute("aria-expanded",String(!transcriptPanel.hidden));
+  transcriptToggle.textContent=transcriptPanel.hidden?"Show transcript":"Hide transcript";
+  if(!transcriptPanel.hidden)showTranscript();
+};
+function updateCaptionButton(settings){
+  const button=$("#storyCaptions");
+  const rule=info.required?"required":info.blocked.includes("captions")?"blocked":"";
+  button.disabled=!!rule;
+  button.textContent="Video captions · "+(settings.captions?"On":"Off")+(rule?" ("+rule+")":"");
+  button.setAttribute("aria-pressed",String(settings.captions));
+}
+$("#storyCaptions").onclick=async()=>{
+  const plan=currentPlan();
+  if(!plan){
+    draft.captions=!draft.captions;
+    updateCaptionButton(draft);
+    await runStory("new");
+    return;
+  }
+  const next=structuredClone(plan);
+  next.settings.captions=!next.settings.captions;
+  if(!next.settings.captions&&Object.keys(next.overrides||{}).length){
+    if(!confirm("Turning off video captions clears dialogue corrections and colors. Continue?"))return;
+    next.overrides={};
+  }
+  delete next.approved_story;
+  if(await runStory("story",null,next)){
+    review().edited=true;
+    $("#handoff").textContent="";
+  }
+};
 function seekSource(t,play=false,end){
   stopAt=end;
   t=Math.max(0,Math.min(info.duration-.01,t));
@@ -45,19 +127,14 @@ player.ontimeupdate=()=>{
   if(stopAt!=null && position>=stopAt){player.pause();stopAt=null;}
   tick();
 };
-player.onplay=()=>$("#screen").pause();
-$("#screen").onplay=()=>player.pause();
+player.onplay=()=>{$("#screen").pause();followTranscript("source");};
+$("#screen").onplay=()=>{player.pause();followTranscript("story");};
 function tick(){
   $("#clock").textContent=stamp(position)+" / "+stamp(info.duration);
   scrub.value=position;
   scrub.style.setProperty("--fill",100*position/info.duration+"%");
   if($("#needle")) $("#needle").style.left=percent(position)+"%";
-  for(const {part,button} of lines){
-    const active=position>=part.start&&position<part.end;
-    if(active&&!button.classList.contains("speaking")&&!$("#transcript").matches(":hover"))
-      $("#transcript").scrollTop=button.offsetTop-lines[0].button.offsetTop-70;
-    button.classList.toggle("speaking",active);
-  }
+  if(transcriptClock.value==="source")highlightTranscript(position);
 }
 scrub.oninput=()=>{player.pause();position=+scrub.value;tick();};
 scrub.onchange=()=>seekSource(+scrub.value);
@@ -102,7 +179,7 @@ function sourceTools(c){
   const parts=Object.values(c.rows).flatMap(x=>x.parts);
   let first;
   lines=(parts.length?parts:c.fallback).map((part,i)=>{
-    const button=action("",event=>{
+    const button=action(part.start.toFixed(2)+" · "+part.text,event=>{
       if(first==null||!event.shiftKey)first=i;
       a=lines[Math.min(i,first)].part.start;b=lines[Math.max(i,first)].part.end;
       marks();seekSource(a);
@@ -125,6 +202,7 @@ $("#all").onclick=()=>range(0,info.duration);
 $("#window").onclick=()=>range(...review().context.window);
 $("#zoom").onclick=()=>range(Math.max(0,position-4),Math.min(info.duration,position+4));
 function outputPosition(t){
+  if(transcriptClock.value==="story")highlightTranscript(t);
   for(const [i,node] of [...$("#order").children].entries()){
     const x=currentPlan().segments[i];
     node.classList.toggle("playing",!!x&&x.output_start<=t&&t<x.output_end);
@@ -133,6 +211,7 @@ function outputPosition(t){
 }
 function drawReview(){
   const p=currentPlan(),c=review()?.context;
+  if(p)updateCaptionButton(p.settings);
   if(!p||!c)return;
   const cuts=p.segments,lanes=$("#lanes"),order=$("#order"),tools=$("#selection");
   lanes.replaceChildren();order.replaceChildren();tools.replaceChildren();
@@ -142,6 +221,7 @@ function drawReview(){
     button.textContent=[part.start.toFixed(2),part.speaker,part.text.replace(/^>>\s*/,""),...roles].filter(Boolean).join(" · ");
     button.title=part.precision||"Cue";
   }
+  arrangedTranscript(p);
   function lane(name,start,end,x){
     const row=el("div","","lane");
     const at=e=>view[0]+(view[1]-view[0])*(e.clientX-row.getBoundingClientRect().left)/row.clientWidth;
@@ -198,7 +278,7 @@ $("#marks").textContent=key+" "+stamp(x[key]);
         action("Set "+k,()=>{x[k]=position;changed();}));
       tools.append(action("Play segment",()=>seekSource(x.start,true,x.end)));
       for(const d of [-1,1])tools.append(action(d<0?"Earlier":"Later",()=>{
-        if(cuts[i+d]){cuts.splice(i,1);cuts.splice(i+d,0,x);changed();}
+        if(cuts[i+d]){cuts.splice(i,1);cuts.splice(i+d,0,x);reorderStory(p);}
       }));
     }
   });
@@ -269,6 +349,10 @@ async function refreshReview(ask=false){
   showMetrics(data);
 }
 function startReview(){
+  updateCaptionButton(currentPlan()?.settings||draft);
+  lines=[];storyLines=[];transcriptClock.value="source";
+  $("#transcriptHint").textContent="Shift-click a range";
+  $("#transcript").textContent="Loading transcript…";
   scrub.max=info.duration;
   if(!reviews.has(index))reviews.set(index,{started:Date.now()});
   review().ready=false;

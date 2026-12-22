@@ -133,6 +133,7 @@ async function init(){
   selected=info.styles.find(s=>s.name===info.current);
   replaceDraft({...defaults,arrangement:"story",layout:info.blocked.includes("blur")?"fit":"blur",
     captions:!info.blocked.includes("captions"),...(info.split?{layout:"split",footage:info.split}:{}),...selected?.settings});
+  if(stage==="story"&&info.required)draft.captions=true;
   $("#suggest").hidden=!info.scopes.includes(stage);
   info.clips.forEach((c,i)=>$("#clip").add(new Option("Rank "+c.rank+" · "+c.duration.toFixed(2)+"s",i)));
   $("#clip").onchange=e=>{

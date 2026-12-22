@@ -54,6 +54,19 @@ class StoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"inside"):
             self.check(plan)
 
+    def test_dialogue_follows_reordered_occurrences(self):
+        plan = self.draft()
+        first = plan["dialogue"][0]
+        plan["overrides"][first["key"]] = {"text": "Corrected"}
+        plan["segments"].reverse()
+        result = self.check(plan)
+        starts = {s["id"]: s["output_start"] for s in result["segments"]}
+        moved = next(g for g in result["dialogue"] if g["key"] == first["key"])
+        self.assertEqual(moved["text"], "Corrected")
+        self.assertGreater(starts[first["segment"]], 0)
+        self.assertAlmostEqual(moved["start"], first["start"] + starts[first["segment"]])
+        self.assertEqual(result["dialogue"][0]["segment"], result["segments"][0]["id"])
+
     def test_captions_and_preview(self):
         plan = self.draft()
         key = plan["dialogue"][0]["key"]

@@ -4,6 +4,7 @@
 #timeline h2 {margin:8px 0}
 #timeline #mode,#timeline #reason {width:100%;max-width:none}
 #sourceDesk {display:grid;grid-template-columns:3fr 2fr;gap:20px}
+#sourceDesk.noTranscript {grid-template-columns:minmax(0,1fr)}
 #original {display:block;width:100%;height:30vh;background:black;border-radius:8px}
 #timeline #scrub {max-width:none;width:100%}
 #transcript {height:39vh;overflow:auto;background:var(--panel);border-radius:8px;padding:8px}
